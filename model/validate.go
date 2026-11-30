@@ -29,7 +29,7 @@ func validVulnerability(v *Vulnerability) bool {
 	if v.ID == "" || v.Score < 0 || v.Score > 10 {
 		return false
 	}
-	for _, val := range []string{v.ID, v.Package, v.InstalledVersion, v.FixedVersion, v.Severity, v.Target, v.PURL, v.PublishedDate} {
+	for _, val := range []string{v.ID, v.Package, v.InstalledVersion, v.FixedVersion, v.Severity, v.SeveritySource, v.ScoreSource, v.Target, v.PURL, v.PublishedDate} {
 		if len(val) > maxShortLen || strings.ContainsRune(val, 0) {
 			return false
 		}
@@ -159,7 +159,7 @@ func (s *Snapshot) Validate() error {
 				bad("%s.score : CVSS hors de [0, 10] (%v)", vp, v.Score)
 			}
 			for f, val := range map[string]string{"id": v.ID, "package": v.Package, "installedVersion": v.InstalledVersion,
-				"fixedVersion": v.FixedVersion, "severity": v.Severity, "target": v.Target, "purl": v.PURL, "publishedDate": v.PublishedDate} {
+				"fixedVersion": v.FixedVersion, "severity": v.Severity, "severitySource": v.SeveritySource, "scoreSource": v.ScoreSource, "target": v.Target, "purl": v.PURL, "publishedDate": v.PublishedDate} {
 				check(vp+"."+f, val, maxShortLen)
 			}
 			check(vp+".title", v.Title, maxTextLen)

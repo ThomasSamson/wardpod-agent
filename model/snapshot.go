@@ -131,13 +131,18 @@ type VulnerabilityReport struct {
 	Vulnerabilities []Vulnerability `json:"vulnerabilities"`
 }
 
+// Vulnerability : SeveritySource et ScoreSource nomment la base qui donne la
+// sévérité (souvent la distribution) et le CVSS (souvent le NVD). Elles
+// peuvent différer : une sévérité basse avec un CVSS critique.
 type Vulnerability struct {
 	ID               string  `json:"id"`
 	Package          string  `json:"package"`
 	InstalledVersion string  `json:"installedVersion"`
 	FixedVersion     string  `json:"fixedVersion,omitempty"`
 	Severity         string  `json:"severity"`
+	SeveritySource   string  `json:"severitySource,omitempty"`
 	Score            float64 `json:"score,omitempty"`
+	ScoreSource      string  `json:"scoreSource,omitempty"`
 	Title            string  `json:"title,omitempty"`
 	PrimaryLink      string  `json:"primaryLink,omitempty"`
 	Target           string  `json:"target,omitempty"`

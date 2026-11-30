@@ -305,9 +305,10 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 			target = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(rest), "("), ")")
 		}
 		for _, v := range res.Vulnerabilities {
+			score, scoreSource := cvssScore(v.SeveritySource, v.CVSS)
 			vulns = append(vulns, model.Vulnerability{
 				ID: v.VulnerabilityID, Package: v.PkgName, InstalledVersion: v.InstalledVersion, FixedVersion: v.FixedVersion,
-				Severity: strings.ToUpper(v.Severity), Score: cvssScore(v.SeveritySource, v.CVSS), Title: v.Title,
+				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, Title: v.Title,
 				PrimaryLink: v.PrimaryURL, Target: target, PURL: v.PkgIdentifier.PURL, PublishedDate: v.PublishedDate,
 			})
 		}
@@ -316,22 +317,25 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 }
 
 // cvssScore choisit le score CVSS v3 de la source de la sévérité, sinon
-// celui du NVD, sinon le plus élevé : comme le Trivy Operator.
+// celui du NVD, sinon le plus élevé : comme le Trivy Operator. Il renvoie
+// aussi la source retenue, vide sans score.
 func cvssScore(source string, cvss map[string]struct {
 	V3Score float64 `json:"V3Score"`
 	V2Score float64 `json:"V2Score"`
-}) float64 {
+}) (float64, string) {
 	if c, ok := cvss[source]; ok && c.V3Score > 0 {
-		return c.V3Score
+		return c.V3Score, source
 	}
 	if c, ok := cvss["nvd"]; ok && c.V3Score > 0 {
-		return c.V3Score
+		return c.V3Score, "nvd"
 	}
-	best := 0.0
-	for _, c := range cvss {
-		best = max(best, c.V3Score)
+	best, bestSource := 0.0, ""
+	for s, c := range cvss {
+		if c.V3Score > best || (c.V3Score == best && best > 0 && s < bestSource) {
+			best, bestSource = c.V3Score, s
+		}
 	}
-	return best
+	return best, bestSource
 }
 
 // writeDockerConfig écrit les identifiants de registre dans un répertoire
