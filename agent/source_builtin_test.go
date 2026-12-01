@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -26,5 +27,20 @@ func TestStaleReplicaSets(t *testing.T) {
 	if !stale[workloadKey{"app", "ReplicaSet", "web-1"}] || stale[workloadKey{"app", "ReplicaSet", "web-2"}] ||
 		stale[workloadKey{"app", "ReplicaSet", "api-7"}] || stale[workloadKey{"app", "ReplicaSet", "seul"}] {
 		t.Fatalf("ReplicaSet périmés : %v", stale)
+	}
+}
+
+// Image épinglée par digest : containerd renvoie l'ID local dans status.image.
+func TestImageName(t *testing.T) {
+	p := &corev1.Pod{Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "redis", Image: "docker.io/redis:8.2.1@sha256:5fa2"}}}}
+	ref := "docker.io/library/redis@sha256:5fa2"
+	for _, c := range []struct{ name, status, want string }{
+		{"redis", "docker.io/library/redis:8.2.1", "docker.io/library/redis:8.2.1"},
+		{"redis", "sha256:0d85a7a7", "docker.io/redis:8.2.1@sha256:5fa2"},
+		{"inconnu", "sha256:0d85a7a7", ref},
+	} {
+		if got := imageName(p, corev1.ContainerStatus{Name: c.name, Image: c.status}, ref); got != c.want {
+			t.Errorf("imageName(%q, %q) = %q, attendu %q", c.name, c.status, got, c.want)
+		}
 	}
 }

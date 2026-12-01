@@ -6,6 +6,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/ThomasSamson/wardpod-agent/model"
@@ -160,10 +161,26 @@ func (b *BuiltinSource) inService() (map[containerKey]map[string]containerImage,
 			if current[k] == nil {
 				current[k] = map[string]containerImage{}
 			}
-			current[k][digest] = containerImage{workload: wk, container: cs.Name, image: cs.Image, ref: ref, digest: digest}
+			current[k][digest] = containerImage{workload: wk, container: cs.Name, image: imageName(p, cs, ref), ref: ref, digest: digest}
 		}
 	}
 	return current, unscannable
+}
+
+// imageName donne le nom lisible de l'image d'un conteneur. Pour une image
+// épinglée par digest (« redis:8.2.1@sha256:… »), containerd met dans
+// status.image l'ID local (« sha256:… ») : on reprend alors l'image de la
+// spec, ou à défaut le dépôt de imageID.
+func imageName(p *corev1.Pod, cs corev1.ContainerStatus, ref string) string {
+	if !strings.HasPrefix(cs.Image, "sha256:") && cs.Image != "" {
+		return cs.Image
+	}
+	for _, c := range append(append([]corev1.Container{}, p.Spec.InitContainers...), p.Spec.Containers...) {
+		if c.Name == cs.Name && c.Image != "" && !strings.HasPrefix(c.Image, "sha256:") {
+			return c.Image
+		}
+	}
+	return ref
 }
 
 // staleReplicaSets renvoie les ReplicaSet d'un Deployment qui ne portent
