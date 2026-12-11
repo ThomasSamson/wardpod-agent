@@ -189,6 +189,11 @@ type Scanner struct {
 	// télécharge pas.
 	DBRepository     []string `yaml:"dbRepository"`
 	JavaDBRepository []string `yaml:"javaDBRepository"`
+	// DBPublicKey : clé publique cosign (PEM) de la base Wardpod (WardpodDB).
+	// Renseignée, cette base n'est téléchargée que si sa signature est
+	// valide, sinon les bases suivantes de DBRepository servent ; vide,
+	// aucune vérification.
+	DBPublicKey string `yaml:"dbPublicKey"`
 	// DBUpdateInterval espace les mises à jour de la base ; après chacune,
 	// les SBOM connus sont réévalués sans retélécharger les images.
 	DBUpdateInterval time.Duration `yaml:"dbUpdateInterval"`

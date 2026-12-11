@@ -85,7 +85,10 @@ func New(cfg config.Scanner, notify func()) (*Scanner, error) {
 	if err := Validate(cfg); err != nil {
 		return nil, err
 	}
-	t := &trivy{path: cfg.TrivyPath, cacheDir: cfg.CacheDir, dbRepos: cfg.DBRepository, javaRepos: cfg.JavaDBRepository}
+	t, err := newTrivy(cfg)
+	if err != nil {
+		return nil, err
+	}
 	for _, d := range []string{cfg.CacheDir, filepath.Join(cfg.CacheDir, "tmp"), filepath.Join(cfg.CacheDir, "sbom")} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
 			return nil, fmt.Errorf("scanner.cacheDir non inscriptible : %w", err)

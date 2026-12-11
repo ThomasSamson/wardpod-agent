@@ -71,6 +71,11 @@ type Component struct {
 // pas quand il est compilé dans l'image.
 const PkgTypeRuntime = "runtime"
 
+// PkgTypeApplication : application que trivy ne voit pas comme paquet
+// (Metabase, iTop…), reconnue à son image ; ses vulnérabilités viennent
+// des advisories de l'éditeur.
+const PkgTypeApplication = "application"
+
 // SBOMUpload transmet un lot de SBOM demandés par le serveur. Le cluster
 // est celui du jeton ; seules les images que le cluster a déclarées dans
 // un snapshot sont retenues.

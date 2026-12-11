@@ -30,7 +30,11 @@ func NewMatcher(cfg config.Scanner) (*Matcher, error) {
 			return nil, fmt.Errorf("scanner.cacheDir non inscriptible : %w", err)
 		}
 	}
-	return &Matcher{t: &trivy{path: cfg.TrivyPath, cacheDir: cfg.CacheDir, dbRepos: cfg.DBRepository, javaRepos: cfg.JavaDBRepository}}, nil
+	t, err := newTrivy(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return &Matcher{t: t}, nil
 }
 
 // UpdateDB met la base à jour et renvoie sa version (sa date de

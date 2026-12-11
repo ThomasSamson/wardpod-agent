@@ -1,0 +1,1 @@
+{"critical":{"identity":{"docker-reference":"localhost:5099/db"},"image":{"docker-manifest-digest":"sha256:b7f3d86d6e84fc17718c48bcde1450807faa2d56704205c697b4bd5df7b9e29f"},"type":"cosign container image signature"},"optional":null}

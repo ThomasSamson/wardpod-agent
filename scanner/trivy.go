@@ -3,17 +3,22 @@ package scanner
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/ThomasSamson/wardpod-agent/config"
 	"github.com/ThomasSamson/wardpod-agent/model"
 )
 
@@ -26,6 +31,21 @@ type trivy struct {
 	dockerDir string // DOCKER_CONFIG avec les identifiants de registre, ou vide
 	dbRepos   []string
 	javaRepos []string
+	// dbKey : clé publique de la base Wardpod (scanner.dbPublicKey) ; sans
+	// elle, la base n'est pas vérifiée.
+	dbKey *ecdsa.PublicKey
+}
+
+func newTrivy(cfg config.Scanner) (*trivy, error) {
+	t := &trivy{path: cfg.TrivyPath, cacheDir: cfg.CacheDir, dbRepos: cfg.DBRepository, javaRepos: cfg.JavaDBRepository}
+	if cfg.DBPublicKey != "" {
+		k, err := parsePublicKey(cfg.DBPublicKey)
+		if err != nil {
+			return nil, fmt.Errorf("scanner.dbPublicKey : %w", err)
+		}
+		t.dbKey = k
+	}
+	return t, nil
 }
 
 // proxyVars sont les variables héritées par trivy, avec celles des préfixes
@@ -155,9 +175,33 @@ func (t *trivy) dbUpdatedAt(ctx context.Context) (time.Time, error) {
 	return v.VulnerabilityDB.UpdatedAt, nil
 }
 
-// updateDB télécharge la base de vulnérabilités.
+// updateDB télécharge la base de vulnérabilités. Avec scanner.dbPublicKey,
+// la base Wardpod n'est prise que signée, désignée par le digest vérifié ;
+// sinon trivy passe aux bases suivantes (celles d'Aqua par défaut).
 func (t *trivy) updateDB(ctx context.Context) error {
-	_, err := t.run(ctx, append([]string{"image", "--download-db-only"}, t.repoFlags()...)...)
+	if t.dbKey == nil || !slices.Contains(t.dbRepos, config.WardpodDB) {
+		_, err := t.run(ctx, append([]string{"image", "--download-db-only"}, t.repoFlags()...)...)
+		return err
+	}
+	repos := make([]string, 0, len(t.dbRepos))
+	for _, r := range t.dbRepos {
+		if r == config.WardpodDB {
+			host, _, _ := strings.Cut(r, "/")
+			d, err := verifiedDigest(ctx, http.DefaultClient, "https://"+host, r, t.dbKey)
+			if err != nil {
+				slog.Error("base Wardpod écartée : signature non vérifiée", "err", err)
+				continue
+			}
+			r = r[:strings.LastIndexByte(r, ':')] + "@" + d
+		}
+		repos = append(repos, r)
+	}
+	if len(repos) == 0 {
+		return errors.New("aucune base de vulnérabilités utilisable")
+	}
+	v := *t
+	v.dbRepos = repos
+	_, err := t.run(ctx, append([]string{"image", "--download-db-only"}, v.repoFlags()...)...)
 	return err
 }
 
@@ -186,15 +230,13 @@ func (t *trivy) sbom(ctx context.Context, ref, out, maxSize string, runtimeEnv m
 	if _, err := t.run(ctx, "convert", "--format", "cyclonedx", "--output", out, "--", report); err != nil {
 		return err
 	}
-	return addRuntimes(report, out, runtimeEnv)
+	return addRuntimes(report, out, ref, runtimeEnv)
 }
 
 // addRuntimes ajoute au SBOM out les runtimes que déclare la configuration
-// de l'image (rapport JSON de trivy) dans les variables runtimeEnv.
-func addRuntimes(report, out string, runtimeEnv map[string]string) error {
-	if len(runtimeEnv) == 0 {
-		return nil
-	}
+// de l'image (rapport JSON de trivy) dans les variables runtimeEnv, et
+// l'application du catalogue (vendorApps) que l'image contient.
+func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 	raw, err := os.ReadFile(report)
 	if err != nil {
 		return err
@@ -203,7 +245,8 @@ func addRuntimes(report, out string, runtimeEnv map[string]string) error {
 		Metadata struct {
 			ImageConfig struct {
 				Config struct {
-					Env []string `json:"Env"`
+					Env    []string          `json:"Env"`
+					Labels map[string]string `json:"Labels"`
 				} `json:"config"`
 			} `json:"ImageConfig"`
 		} `json:"Metadata"`
@@ -223,6 +266,13 @@ func addRuntimes(report, out string, runtimeEnv map[string]string) error {
 		runtimes = append(runtimes, map[string]any{
 			"bom-ref": "wardpod-runtime-" + name, "type": "library", "name": name, "version": v, "purl": purl,
 			"properties": []map[string]string{{"name": "aquasecurity:trivy:PkgType", "value": model.PkgTypeRuntime}, {"name": "wardpod:source", "value": k}},
+		})
+	}
+	if name, v := vendorApp(ref, r.Metadata.ImageConfig.Config.Labels); name != "" {
+		runtimes = append(runtimes, map[string]any{
+			"bom-ref": "wardpod-application-" + name, "type": "application", "name": name, "version": v,
+			"purl":       "pkg:generic/" + url.PathEscape(name) + "@" + url.PathEscape(v),
+			"properties": []map[string]string{{"name": "aquasecurity:trivy:PkgType", "value": model.PkgTypeApplication}, {"name": "wardpod:source", "value": "image"}},
 		})
 	}
 	if len(runtimes) == 0 {
@@ -286,7 +336,16 @@ type trivyReport struct {
 // gardé (« alpine 3.19.1 »). L'identité des findings ne dépend ainsi ni de
 // l'emplacement du cache ni de la référence sous laquelle l'image a été
 // vue en premier (le digest en fait déjà partie).
+//
+// sbomPath est une copie temporaire : les runtimes et applications ajoutés
+// par Wardpod (pkg:generic) y sont réécrits en pkg:bitnami pour que trivy
+// les compare, puis les vulnérabilités trouvées reprennent le composant
+// d'origine, celui de l'inventaire.
 func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName string, vulns []model.Vulnerability, err error) {
+	orig, err := bitnamiComponents(sbomPath)
+	if err != nil {
+		return "", "", nil, err
+	}
 	out, err := t.run(ctx, "sbom", "--skip-db-update", "--skip-java-db-update", "--scanners", "vuln", "--format", "json", "--", sbomPath)
 	if err != nil {
 		return "", "", nil, err
@@ -305,6 +364,9 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 			target = strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(rest), "("), ")")
 		}
 		for _, v := range res.Vulnerabilities {
+			if o, ok := orig[v.PkgIdentifier.PURL]; ok {
+				v.PkgIdentifier.PURL, v.PkgName, v.InstalledVersion = o.purl, o.name, o.version
+			}
 			score, scoreSource := cvssScore(v.SeveritySource, v.CVSS)
 			vulns = append(vulns, model.Vulnerability{
 				ID: v.VulnerabilityID, Package: v.PkgName, InstalledVersion: v.InstalledVersion, FixedVersion: v.FixedVersion,

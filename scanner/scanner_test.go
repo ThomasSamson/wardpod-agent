@@ -269,6 +269,8 @@ echo '{"Results":[{"Target":"` + sbom + ` (alpine 3.19.1)","Vulnerabilities":[{"
 `
 	p := filepath.Join(dir, "trivy")
 	os.WriteFile(p, []byte(script), 0o755)
+	os.MkdirAll(filepath.Dir(sbom), 0o700)
+	os.WriteFile(sbom, []byte(`{"components":[]}`), 0o600)
 	tr := &trivy{path: p, cacheDir: dir}
 	_, _, vulns, err := tr.match(context.Background(), sbom)
 	if err != nil {
