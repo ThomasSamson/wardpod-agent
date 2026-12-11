@@ -5,7 +5,7 @@
 #                         Operator ;
 #   --target agent      : agent avec le scanner intégré (cible par défaut).
 
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f AS src
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS src
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
@@ -31,7 +31,7 @@ RUN set -eu; mkdir -p /out; \
 # absent). Version et sommes de contrôle épinglées ensemble : pour monter de
 # version, reprendre les deux sommes dans trivy_<version>_checksums.txt de
 # la publication. Sa licence (Apache 2.0) accompagne le binaire.
-FROM --platform=$BUILDPLATFORM golang:1.26.11@sha256:4165ee6bf3b7811fd7b40373290405c83d0167dcb87ee5f29c427cdcef45ff8f AS trivy
+FROM --platform=$BUILDPLATFORM golang:1.26.12@sha256:5f240956f965ebed294243ca174e775f8357e25d3a7bce8923d69c0909b08f7f AS trivy
 ARG TARGETARCH
 RUN set -eu; v=0.76.1; \
     case "$TARGETARCH" in \
