@@ -90,7 +90,11 @@ scanner:
   # Clé publique cosign (PEM) de la base Wardpod : renseignée, cette base
   # n'est téléchargée que si sa signature est valide, sinon les suivantes
   # servent ; vide, aucune vérification.
-  dbPublicKey: ""
+  dbPublicKey: |
+    -----BEGIN PUBLIC KEY-----
+    MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyVNFBoHRFv5uN1QSIgZh2HQp7uaC
+    FUnYYSDQBJ9+oOH5ad971gXYObRBJG829Wv2nZbsVYsuFNSRjwiHXp3CIg==
+    -----END PUBLIC KEY-----
   # Mise à jour de la base, puis réévaluation des SBOM connus.
   dbUpdateInterval: 12h0m0s
   # Analyses d'images simultanées.

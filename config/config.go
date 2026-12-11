@@ -66,6 +66,12 @@ func DefaultCollect() Collect {
 // Community et les advisories des éditeurs (dépôt wardpod-vulnerability-db).
 const WardpodDB = "ghcr.io/thomassamson/wardpod-vulnerability-db:2"
 
+// WardpodDBKey : clé publique cosign de WardpodDB (cosign.pub de son dépôt).
+const WardpodDBKey = "-----BEGIN PUBLIC KEY-----\n" +
+	"MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEyVNFBoHRFv5uN1QSIgZh2HQp7uaC\n" +
+	"FUnYYSDQBJ9+oOH5ad971gXYObRBJG829Wv2nZbsVYsuFNSRjwiHXp3CIg==\n" +
+	"-----END PUBLIC KEY-----\n"
+
 // DefaultScanner : valeurs par défaut de la section scanner.
 func DefaultScanner() Scanner {
 	return Scanner{
@@ -73,6 +79,7 @@ func DefaultScanner() Scanner {
 		CacheDir:         "/var/cache/wardpod",
 		DBRepository:     []string{WardpodDB, "mirror.gcr.io/aquasec/trivy-db:2", "ghcr.io/aquasecurity/trivy-db:2"},
 		JavaDBRepository: []string{},
+		DBPublicKey:      WardpodDBKey,
 		DBUpdateInterval: 12 * time.Hour,
 		Concurrency:      2,
 		Timeout:          10 * time.Minute,
