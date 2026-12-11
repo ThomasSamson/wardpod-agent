@@ -30,7 +30,7 @@ Aucun droit d'écriture, aucun accès aux Secrets.
 
 Une seule destination sortante : la console (`agent.serverURL`), en HTTPS, avec un certificat vérifié. Une adresse `http://` est refusée hors `localhost`, sauf avec `agent.allowInsecure`. Les redirections sont refusées, pour que le jeton ne parte jamais ailleurs.
 
-Avec le scanner intégré, l'agent télécharge aussi la base de vulnérabilités de Trivy (ou vos miroirs : `scanner.dbRepository`) et tire les images de ses workloads depuis leurs registres, pour en faire le SBOM.
+Avec le scanner intégré, l'agent télécharge aussi la base de vulnérabilités ([wardpod-vulnerability-db](https://github.com/ThomasSamson/wardpod-vulnerability-db) : celle de Trivy complétée par OSV.dev, GitLab Advisory Database Community et les advisories des éditeurs ; celle d'Aqua en secours ; ou vos miroirs : `scanner.dbRepository`) et tire les images de ses workloads depuis leurs registres, pour en faire le SBOM.
 
 ## Sources des vulnérabilités
 

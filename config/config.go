@@ -62,12 +62,16 @@ func DefaultCollect() Collect {
 	}
 }
 
+// WardpodDB : base de Trivy complétée par OSV.dev, GitLab Advisory Database
+// Community et les advisories des éditeurs (dépôt wardpod-vulnerability-db).
+const WardpodDB = "ghcr.io/thomassamson/wardpod-vulnerability-db:2"
+
 // DefaultScanner : valeurs par défaut de la section scanner.
 func DefaultScanner() Scanner {
 	return Scanner{
 		TrivyPath:        "trivy",
 		CacheDir:         "/var/cache/wardpod",
-		DBRepository:     []string{},
+		DBRepository:     []string{WardpodDB, "mirror.gcr.io/aquasec/trivy-db:2", "ghcr.io/aquasecurity/trivy-db:2"},
 		JavaDBRepository: []string{},
 		DBUpdateInterval: 12 * time.Hour,
 		Concurrency:      2,
@@ -179,8 +183,10 @@ type Scanner struct {
 	// CacheDir garde la base de vulnérabilités et les SBOM : un cache
 	// jetable (facteur VI), qui évite de retélécharger.
 	CacheDir string `yaml:"cacheDir"`
-	// DBRepository et JavaDBRepository désignent des miroirs des bases de
-	// Trivy (environnements isolés) ; vides, ceux de Trivy.
+	// DBRepository et JavaDBRepository désignent les bases de Trivy, par
+	// ordre de préférence (miroirs des environnements isolés) ; vides, celles
+	// de Trivy. Par défaut, la base Wardpod, puis celles d'Aqua si elle ne se
+	// télécharge pas.
 	DBRepository     []string `yaml:"dbRepository"`
 	JavaDBRepository []string `yaml:"javaDBRepository"`
 	// DBUpdateInterval espace les mises à jour de la base ; après chacune,
