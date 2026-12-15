@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync/atomic"
 	"time"
 
@@ -33,11 +34,17 @@ type Loop struct {
 	lastSent [sha256.Size]byte
 }
 
-// fingerprint résume le contenu d'un snapshot, sans son heure de collecte.
+// fingerprint résume le contenu d'un snapshot, sans son heure de collecte
+// ni celle des rapports : une nouvelle analyse sans changement ne redemande
+// pas d'envoi, l'heure part avec le signal de vie de l'intervalle.
 // Un échec d'encodage donne une empreinte nulle : le snapshot part.
 func fingerprint(snap *model.Snapshot) [sha256.Size]byte {
 	c := *snap
 	c.CollectedAt = time.Time{}
+	c.Reports = slices.Clone(snap.Reports)
+	for i := range c.Reports {
+		c.Reports[i].UpdatedAt = time.Time{}
+	}
 	b, err := json.Marshal(&c)
 	if err != nil {
 		return [sha256.Size]byte{}

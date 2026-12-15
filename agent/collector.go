@@ -705,6 +705,13 @@ func (c *Collector) Snapshot() (*model.Snapshot, error) {
 		a, b := snap.Workloads[i], snap.Workloads[j]
 		return a.Namespace+"/"+a.Kind+"/"+a.Name < b.Namespace+"/"+b.Kind+"/"+b.Name
 	})
+	// L'informer de Trivy Operator rend ses rapports dans un ordre
+	// aléatoire : sans tri, l'empreinte d'un snapshot inchangé varie et
+	// chaque passage repart en entier. Même clé que le scanner intégré.
+	sort.SliceStable(snap.Reports, func(i, j int) bool {
+		a, b := snap.Reports[i], snap.Reports[j]
+		return a.Namespace+a.WorkloadKind+a.WorkloadName+a.Container+a.Digest < b.Namespace+b.WorkloadKind+b.WorkloadName+b.Container+b.Digest
+	})
 	// Un champ hostile (image choisie par un utilisateur du cluster) ferait
 	// refuser tout le snapshot par le serveur.
 	if n := snap.DropInvalidVulnerabilities(); n > 0 {

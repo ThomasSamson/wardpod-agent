@@ -701,3 +701,42 @@ func TestPushSkipsUnchangedSnapshot(t *testing.T) {
 		t.Fatal("empreinte dépendante de l'heure de collecte")
 	}
 }
+
+// fixedReports rend des rapports dans l'ordre donné, comme l'informer de
+// Trivy Operator le fait au hasard.
+type fixedReports struct {
+	*OperatorSource
+	out []SourceReport
+}
+
+func (f fixedReports) Reports() ([]SourceReport, error) { return f.out, nil }
+
+func TestFingerprintStable(t *testing.T) {
+	report := func(name string, at int64, vulns ...string) SourceReport {
+		r := model.VulnerabilityReport{Namespace: "ns", WorkloadKind: "Deployment", WorkloadName: name, Container: "app",
+			Digest: "sha256:" + name, UpdatedAt: time.Unix(at, 0)}
+		for _, id := range vulns {
+			r.Vulnerabilities = append(r.Vulnerabilities, model.Vulnerability{ID: id, Package: "p", InstalledVersion: "1", Severity: "HIGH"})
+		}
+		return SourceReport{Workload: workloadKey{Namespace: "ns", Kind: "Deployment", Name: name}, Report: r}
+	}
+	sum := func(reports ...SourceReport) [32]byte {
+		c := emptyCollector()
+		c.source = fixedReports{c.source.(*OperatorSource), reports}
+		snap, err := c.Snapshot()
+		if err != nil {
+			t.Fatal(err)
+		}
+		return fingerprint(snap)
+	}
+	ref := sum(report("a", 1, "CVE-1"), report("b", 1), report("c", 1))
+	if sum(report("c", 1), report("a", 1, "CVE-1"), report("b", 1)) != ref {
+		t.Fatal("empreinte dépendante de l'ordre des rapports")
+	}
+	if sum(report("a", 9, "CVE-1"), report("b", 9), report("c", 9)) != ref {
+		t.Fatal("empreinte dépendante de l'heure des rapports")
+	}
+	if sum(report("a", 1, "CVE-2"), report("b", 1), report("c", 1)) == ref {
+		t.Fatal("vulnérabilité changée : empreinte identique")
+	}
+}
