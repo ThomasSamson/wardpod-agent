@@ -1,0 +1,46 @@
+# Mises à jour par Dependabot : chaque jour avant 6 h (Paris), après 3 jours de recul.
+# Les correctifs et versions mineures sont groupés par écosystème ; les majeures arrivent seules.
+# Une tâche planifiée relit, corrige si besoin et fusionne les PR chaque matin.
+version: 2
+updates:
+  - package-ecosystem: docker
+    directory: "/"
+    schedule: { interval: daily, time: "05:00", timezone: Europe/Paris }
+    cooldown: { default-days: 3 }
+    open-pull-requests-limit: 10
+    groups:
+      docker-mineures:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "aquasecurity/trivy"
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule: { interval: daily, time: "05:00", timezone: Europe/Paris }
+    cooldown: { default-days: 3 }
+    open-pull-requests-limit: 10
+    groups:
+      github-actions-mineures:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: gomod
+    directory: "/"
+    schedule: { interval: daily, time: "05:00", timezone: Europe/Paris }
+    cooldown: { default-days: 3 }
+    open-pull-requests-limit: 10
+    groups:
+      gomod-mineures:
+        patterns: ["*"]
+        update-types: [minor, patch]
+  - package-ecosystem: helm
+    directory: "/charts/wardpod-agent"
+    schedule: { interval: daily, time: "05:00", timezone: Europe/Paris }
+    cooldown: { default-days: 3 }
+    open-pull-requests-limit: 10
+    groups:
+      helm-mineures:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    ignore:
+      - dependency-name: "docker.io/thomassamson33/wardpod-agent"
+      - dependency-name: "thomassamson33/wardpod-agent"
