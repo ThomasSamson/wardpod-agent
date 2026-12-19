@@ -45,7 +45,7 @@ RUN set -eu; v=0.76.1; \
 
 # Agent seul, pour un cluster qui a le Trivy Operator (collect.source
 # operator) : environ 40 Mo.
-FROM gcr.io/distroless/static-debian13:nonroot@sha256:e2e927ec666bae08560abb3c55d0659eceabb657f56b6782ab500a9fc7f555e3 AS agent-slim
+FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS agent-slim
 COPY --from=build /out/wardpod /usr/local/bin/wardpod
 COPY --from=licenses /out/THIRD_PARTY_LICENSES /usr/share/licenses/wardpod/THIRD_PARTY_LICENSES
 COPY LICENSE /usr/share/licenses/wardpod/LICENSE
