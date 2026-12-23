@@ -16,7 +16,7 @@ tests:
       - equal: {path: 'spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem', value: true}
       - equal: {path: 'spec.template.spec.containers[0].securityContext.capabilities.drop', value: [ALL]}
 
-  - it: image avec le scanner intégré par défaut, variante slim avec l'opérateur
+  - it: image avec le scanner intégré par défaut
     template: templates/deployment.yaml
     asserts:
       - equal: {path: 'spec.template.spec.containers[0].image', value: 'docker.io/thomassamson33/wardpod-agent:0.1.0'}
@@ -54,15 +54,34 @@ tests:
       - notContains: {path: rules, content: {apiGroups: [""], resources: [secrets], verbs: [get, list, watch]}}
       - equal: {path: 'metadata.name', value: wardpod-kube-system}
 
-  - it: pas de VulnerabilityReport avec le scanner intégré
+  - it: aucun droit sur les rapports de l'opérateur en auto (défaut)
+    template: templates/rbac.yaml
+    documentIndex: 0
+    asserts: &sans-operateur
+      - notContains:
+          path: rules
+          content: {apiGroups: [aquasecurity.github.io]}
+          any: true
+
+  - it: aucun droit sur les rapports de l'opérateur en builtin
     template: templates/rbac.yaml
     documentIndex: 0
     set:
       collect.source: builtin
+    asserts: *sans-operateur
+
+  - it: droits sur les rapports avec la source operator
+    template: templates/rbac.yaml
+    documentIndex: 0
+    set:
+      collect.source: operator
     asserts:
-      - notContains:
+      - contains:
           path: rules
           content: {apiGroups: [aquasecurity.github.io], resources: [vulnerabilityreports], verbs: [get, list, watch]}
+      - contains:
+          path: rules
+          content: {apiGroups: [aquasecurity.github.io], resources: [sbomreports], verbs: [get]}
 
   - it: aucun secret dans la ConfigMap
     template: templates/configmap.yaml

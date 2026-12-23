@@ -19,14 +19,14 @@ rules:
   - apiGroups: [networking.k8s.io]
     resources: [ingresses]
     verbs: [get, list, watch]
-  {{- if and (ne .Values.collect.source "builtin") .Values.scanner.serverMatch }}
-  # SbomReport du Trivy Operator (sources auto et operator) : le serveur y
+  {{- if and (eq .Values.collect.source "operator") .Values.scanner.serverMatch }}
+  # SbomReport du Trivy Operator (source operator, obsolète) : le serveur y
   # cherche les vulnérabilités, les VulnerabilityReport ne servent pas.
   - apiGroups: [aquasecurity.github.io]
     resources: [sbomreports]
     verbs: [get, list, watch]
-  {{- else if ne .Values.collect.source "builtin" }}
-  # Rapports du Trivy Operator (sources auto et operator).
+  {{- else if eq .Values.collect.source "operator" }}
+  # Rapports du Trivy Operator (source operator, obsolète).
   - apiGroups: [aquasecurity.github.io]
     resources: [vulnerabilityreports]
     verbs: [get, list, watch]

@@ -1,8 +1,12 @@
 package agent
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 
+	"github.com/ThomasSamson/wardpod-agent/config"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -41,6 +45,23 @@ func TestImageName(t *testing.T) {
 	} {
 		if got := imageName(p, corev1.ContainerStatus{Name: c.name, Image: c.status}, ref); got != c.want {
 			t.Errorf("imageName(%q, %q) = %q, attendu %q", c.name, c.status, got, c.want)
+		}
+	}
+}
+
+// auto vaut builtin ; operator sert encore, avec un avertissement.
+func TestSupervisorKind(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	defer slog.SetDefault(prev)
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	for source, want := range map[string]string{"auto": "builtin", "builtin": "builtin", "operator": "operator"} {
+		logs.Reset()
+		if got := (&Supervisor{Collect: config.Collect{Source: source}}).kind(); got != want {
+			t.Errorf("%s : source %q, attendu %q", source, got, want)
+		}
+		if warned := strings.Contains(logs.String(), "obsolète"); warned != (source == "operator") {
+			t.Errorf("%s : avertissement %v", source, warned)
 		}
 	}
 }

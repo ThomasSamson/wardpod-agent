@@ -14,9 +14,8 @@ import (
 	"k8s.io/client-go/rest"
 )
 
-// Supervisor choisit la source des vulnérabilités et fait tourner la
-// collecte. En mode auto, il réévalue le choix périodiquement : installer ou
-// retirer le Trivy Operator bascule la source sans redémarrage.
+// Supervisor construit la source des vulnérabilités et fait tourner la
+// collecte.
 type Supervisor struct {
 	Collect         config.Collect
 	Scanner         config.Scanner
@@ -59,26 +58,15 @@ func (s *Supervisor) ScannerStatus() (scanner.Status, bool) {
 	return sc.Status(), true
 }
 
-// decide renvoie la source à utiliser : celle imposée, ou en mode auto
-// l'opérateur s'il est servi et lisible, sinon le scanner intégré.
-func (s *Supervisor) decide(ctx context.Context) (string, error) {
-	if s.Collect.Source != "auto" {
-		return s.Collect.Source, nil
+// kind renvoie la source à utiliser : auto vaut le scanner intégré, qu'un
+// Trivy Operator soit installé ou non.
+func (s *Supervisor) kind() string {
+	if s.Collect.Source != model.SourceOperator {
+		return model.SourceBuiltin
 	}
-	op := NewOperatorSource(s.Scanner.ServerMatch)
-	probe, err := NewCollector(s.Collect, s.Version, s.RC, op)
-	if err != nil {
-		return "", err
-	}
-	gvr := op.reports()
-	ok, err := probe.served(gvr)
-	if err != nil {
-		return "", fmt.Errorf("découverte du Trivy Operator : %w", err)
-	}
-	if ok && probe.allowed(ctx, GroupResource{gvr.Group, gvr.Resource}) == nil {
-		return model.SourceOperator, nil
-	}
-	return model.SourceBuiltin, nil
+	slog.Warn("collect.source operator est obsolète et sera retiré dans une prochaine version : passer au scanner intégré (collect.source builtin)",
+		"doc", "https://github.com/ThomasSamson/wardpod-agent#passer-du-trivy-operator-au-scanner-intégré")
+	return model.SourceOperator
 }
 
 // closeScanner efface les identifiants de registre du scanner, s'il a servi.
@@ -90,72 +78,36 @@ func (s *Supervisor) closeScanner() {
 	}
 }
 
-// NewSource construit la source demandée ; le scanner intégré est créé une
-// fois et garde ses résultats d'une activation à l'autre.
+// newSource construit la source demandée.
 func (s *Supervisor) newSource(kind string) (Source, error) {
 	if kind == model.SourceOperator {
 		return NewOperatorSource(s.Scanner.ServerMatch), nil
 	}
+	sc, err := scanner.New(s.Scanner, func() {
+		if f := s.notify.Load(); f != nil {
+			(*f)()
+		}
+	})
+	if err != nil {
+		return nil, err
+	}
 	s.scMu.Lock()
 	defer s.scMu.Unlock()
-	if s.sc == nil {
-		sc, err := scanner.New(s.Scanner, func() {
-			if f := s.notify.Load(); f != nil {
-				(*f)()
-			}
-		})
-		if err != nil {
-			return nil, err
-		}
-		s.sc = sc
-	}
-	return NewBuiltinSource(s.sc), nil
+	s.sc = sc
+	return NewBuiltinSource(sc), nil
 }
 
 // Run fait tourner la collecte jusqu'à l'annulation du contexte.
 func (s *Supervisor) Run(ctx context.Context) error {
 	defer s.closeScanner()
-	current := ""
-	for {
-		kind, err := s.decide(ctx)
-		if err != nil {
-			if ctx.Err() != nil {
-				return nil
-			}
-			if current == "" {
-				return err
-			}
-			slog.Warn("réévaluation de la source impossible : source inchangée", "err", err)
-			kind = current
-		}
-		if current != "" && kind != current {
-			slog.Info("changement de source des vulnérabilités", "from", current, "to", kind)
-			// Plus prêt tant que la nouvelle collecte n'a pas synchronisé
-			// ses caches.
-			s.collector.Store(nil)
-		}
-		current = kind
-		switched, err := s.runOnce(ctx, kind)
-		if err != nil {
-			return err
-		}
-		if !switched {
-			return nil
-		}
-	}
-}
-
-// runOnce fait tourner une collecte avec la source donnée. Elle s'arrête à
-// l'annulation du contexte (switched faux) ou quand le mode auto choisit une
-// autre source (switched vrai).
-func (s *Supervisor) runOnce(ctx context.Context, kind string) (switched bool, err error) {
+	kind := s.kind()
 	source, err := s.newSource(kind)
 	if err != nil {
-		return false, err
+		return err
 	}
 	collector, err := NewCollector(s.Collect, s.Version, s.RC, source)
 	if err != nil {
-		return false, err
+		return err
 	}
 	// Les defer s'exécutent en ordre inverse : annuler, puis attendre.
 	cctx, cancel := context.WithCancel(ctx)
@@ -170,51 +122,25 @@ func (s *Supervisor) runOnce(ctx context.Context, kind string) (switched bool, e
 	}
 	if err := collector.Start(cctx); err != nil {
 		if ctx.Err() != nil {
-			return false, nil
+			return nil
 		}
-		return false, err
+		return err
 	}
 	s.collector.Store(collector)
 	s.source.Store(&kind)
 	loop := &Loop{Collector: collector, Destination: s.Destination, Interval: s.Collect.Interval, Debounce: s.Collect.Debounce,
 		RetryInterval: s.Collect.RetryInterval, ShutdownTimeout: s.ShutdownTimeout}
 	s.loop.Store(loop)
-	wg.Add(1)
-	go func() { defer wg.Done(); loop.Run(cctx) }()
 	slog.Info("collecte démarrée", "source", kind, "cluster", s.Collect.Cluster)
-
-	if s.Collect.Source != "auto" {
-		<-ctx.Done()
-		return false, nil
-	}
-	t := time.NewTicker(s.Collect.SourceCheckInterval)
-	defer t.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return false, nil
-		case <-t.C:
-			next, err := s.decide(ctx)
-			if err != nil {
-				slog.Warn("réévaluation de la source impossible : source inchangée", "err", err)
-				continue
-			}
-			if next != kind {
-				return true, nil
-			}
-		}
-	}
+	loop.Run(cctx)
+	return nil
 }
 
 // Dump envoie un seul snapshot puis s'arrête. Avec le scanner intégré, il
 // attend d'abord que les images en service soient analysées (ou en échec).
 func (s *Supervisor) Dump(ctx context.Context) error {
 	defer s.closeScanner()
-	kind, err := s.decide(ctx)
-	if err != nil {
-		return err
-	}
-	source, err := s.newSource(kind)
+	source, err := s.newSource(s.kind())
 	if err != nil {
 		return err
 	}

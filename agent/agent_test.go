@@ -29,7 +29,7 @@ func validAgent() config.Agent {
 }
 
 func validCollect() config.Collect {
-	return config.Collect{Cluster: "test", Interval: time.Minute, Debounce: 10 * time.Second, SyncTimeout: time.Minute, APITimeout: 10 * time.Second, RetryInterval: 5 * time.Second, Source: "auto", SourceCheckInterval: time.Minute}
+	return config.Collect{Cluster: "test", Interval: time.Minute, Debounce: 10 * time.Second, SyncTimeout: time.Minute, APITimeout: 10 * time.Second, RetryInterval: 5 * time.Second, Source: "auto"}
 }
 
 func TestValidateCollect(t *testing.T) {
@@ -42,7 +42,6 @@ func TestValidateCollect(t *testing.T) {
 		"debounce négatif":             func(c *config.Collect) { c.Debounce = -time.Second },
 		"délai de synchronisation nul": func(c *config.Collect) { c.SyncTimeout = 0 },
 		"source inconnue":              func(c *config.Collect) { c.Source = "trivy" },
-		"réévaluation nulle":           func(c *config.Collect) { c.SourceCheckInterval = 0 },
 	} {
 		c := validCollect()
 		mutate(&c)

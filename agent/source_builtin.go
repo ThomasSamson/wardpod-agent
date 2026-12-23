@@ -16,9 +16,8 @@ import (
 )
 
 // BuiltinSource analyse elle-même les images en service, avec le scanner
-// intégré, quand le Trivy Operator n'est pas installé. Les rapports qu'elle
-// produit ont la même forme que ceux de l'opérateur : la suite du traitement
-// ne change pas.
+// intégré. Les rapports qu'elle produit ont la même forme que ceux de
+// l'opérateur : la suite du traitement ne change pas.
 type BuiltinSource struct {
 	scanner *scanner.Scanner
 	c       *Collector

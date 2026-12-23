@@ -1,4 +1,4 @@
-# Agent sans Trivy Operator : scanner intégré, cache persistant,
+# Agent avec le scanner intégré : cache persistant,
 # identifiants de registres privés depuis un Secret existant.
 cluster:
   name: edge-2

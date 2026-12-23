@@ -21,8 +21,6 @@ import (
 	"time"
 
 	"github.com/ThomasSamson/wardpod-agent/model"
-	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
@@ -146,16 +144,7 @@ func envtestKubeconfig(t *testing.T) (string, string) {
 		}
 		t.Skip("KUBEBUILDER_ASSETS non défini : test d'intégration ignoré")
 	}
-	preserve := true
-	env := &envtest.Environment{CRDs: []*apiextv1.CustomResourceDefinition{{
-		ObjectMeta: metav1.ObjectMeta{Name: "vulnerabilityreports.aquasecurity.github.io"},
-		Spec: apiextv1.CustomResourceDefinitionSpec{
-			Group: "aquasecurity.github.io", Scope: apiextv1.NamespaceScoped,
-			Names: apiextv1.CustomResourceDefinitionNames{Kind: "VulnerabilityReport", ListKind: "VulnerabilityReportList", Plural: "vulnerabilityreports", Singular: "vulnerabilityreport"},
-			Versions: []apiextv1.CustomResourceDefinitionVersion{{Name: "v1alpha1", Served: true, Storage: true,
-				Schema: &apiextv1.CustomResourceValidation{OpenAPIV3Schema: &apiextv1.JSONSchemaProps{Type: "object", XPreserveUnknownFields: &preserve}}}},
-		},
-	}}}
+	env := &envtest.Environment{}
 	if _, err := env.Start(); err != nil {
 		t.Fatal(err)
 	}
@@ -175,6 +164,16 @@ func envtestKubeconfig(t *testing.T) (string, string) {
 	return path, currentContext(kc)
 }
 
+// fakeTrivy : assez pour démarrer le scanner intégré, sans image à analyser.
+func fakeTrivy(t *testing.T) string {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "trivy")
+	if err := os.WriteFile(p, []byte("#!/bin/sh\necho '{\"Version\":\"0.0-test\",\"VulnerabilityDB\":{\"UpdatedAt\":\"2026-10-01T00:00:00Z\"}}'\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
 func currentContext(kc []byte) string {
 	for line := range strings.SplitSeq(string(kc), "\n") {
 		if v, ok := strings.CutPrefix(line, "current-context: "); ok {
@@ -187,7 +186,7 @@ func currentContext(kc []byte) string {
 func TestRunAgentDump(t *testing.T) {
 	kubeconfig, kctx := envtestKubeconfig(t)
 	t.Setenv("KUBECONFIG", kubeconfig)
-	code, out, stderr := runCmd(t, []string{"WP_COLECT_CLUSTER=faute-de-frappe"}, "agent", "-dump", "-context", kctx, "-cluster", "test", "-collect.environment", "staging")
+	code, out, stderr := runCmd(t, []string{"WP_COLECT_CLUSTER=faute-de-frappe", "WP_SCANNER_TRIVY_PATH=" + fakeTrivy(t), "WP_SCANNER_CACHE_DIR=" + t.TempDir()}, "agent", "-dump", "-context", kctx, "-cluster", "test", "-collect.environment", "staging")
 	if code != 0 {
 		t.Fatalf("code %d : %s", code, stderr)
 	}
@@ -236,7 +235,8 @@ func TestRunAgentLifecycle(t *testing.T) {
 	defer srv.Close()
 
 	probes := freePort(t)
-	env := []string{"WP_AGENT_SERVER_URL=" + srv.URL, "WP_AGENT_TOKEN=jeton-factice", "WP_AGENT_LISTEN=" + probes, "WP_SHUTDOWN_TIMEOUT=2s"}
+	env := []string{"WP_AGENT_SERVER_URL=" + srv.URL, "WP_AGENT_TOKEN=jeton-factice", "WP_AGENT_LISTEN=" + probes, "WP_SHUTDOWN_TIMEOUT=2s",
+		"WP_SCANNER_TRIVY_PATH=" + fakeTrivy(t), "WP_SCANNER_CACHE_DIR=" + t.TempDir()}
 	done := make(chan int)
 	var stdout safeBuffer
 	go func() {

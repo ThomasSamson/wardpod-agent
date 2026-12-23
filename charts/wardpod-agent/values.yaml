@@ -5,8 +5,8 @@
 
 image:
   # Image publique de l'agent. <tag> embarque le scanner intégré (trivy) ;
-  # <tag>-slim ne l'embarque pas et suffit avec le Trivy Operator
-  # (collect.source operator), qui choisit cette variante.
+  # <tag>-slim ne l'embarque pas : le chart la choisit avec collect.source
+  # operator (obsolète).
   repository: docker.io/thomassamson33/wardpod-agent
   # Vide : appVersion du chart.
   tag: ""
@@ -37,8 +37,7 @@ agent:
   allowInsecure: false
   # Port des sondes /healthz, /readyz et des métriques /metrics.
   probePort: 8081
-  # Avec le Trivy Operator, 512Mi suffisent ; le scanner intégré a besoin
-  # de 2Gi pendant une analyse.
+  # Le scanner intégré a besoin de 2Gi pendant une analyse.
   resources:
     requests:
       cpu: 100m
@@ -46,9 +45,9 @@ agent:
     limits:
       memory: 2Gi
 
-# Source des vulnérabilités : auto (le Trivy Operator s'il est installé,
-# sinon le scanner intégré, réévalué toutes les 5 minutes), operator ou
-# builtin.
+# Source des vulnérabilités : builtin (scanner intégré), auto (vaut
+# builtin) ou operator (rapports du Trivy Operator : obsolète, retiré dans
+# une prochaine version).
 collect:
   source: auto
   # Gateways (namespace/nom) et classes de Gateway joignables du seul réseau
@@ -57,8 +56,7 @@ collect:
   internalGateways: []
   internalGatewayClasses: []
   # Inventaire logiciel : transmet les composants des images en service,
-  # d'après leur SBOM. Avec l'opérateur, ajoute le droit de lire les
-  # SbomReport.
+  # d'après leur SBOM.
   inventory: true
 
 # Scanner intégré (sources auto et builtin) : il tire les images des
@@ -66,10 +64,8 @@ collect:
 scanner:
   # Le serveur recherche les vulnérabilités : l'agent ne fait que les SBOM,
   # sans base de vulnérabilités (environ 1,5 Gio de moins dans le cache).
-  # Avec le Trivy Operator, l'agent lit ses SbomReport au lieu des
-  # VulnerabilityReport. À activer seulement si
-  # la console le propose (« Ajouter un cluster ») ; exige
-  # collect.inventory.
+  # À activer seulement si la console le propose (« Ajouter un
+  # cluster ») ; exige collect.inventory.
   serverMatch: false
   # Identifiants des registres privés : Secret existant au format
   # dockerconfigjson. L'agent ne lit jamais les Secrets du cluster.

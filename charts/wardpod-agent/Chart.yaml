@@ -1,6 +1,6 @@
 apiVersion: v2
 name: wardpod-agent
-description: Agent Wardpod d'un cluster Kubernetes. Collecte en lecture seule les vulnérabilités (Trivy Operator ou scanner intégré), l'exposition et l'inventaire des images, et les envoie au service Wardpod.
+description: Agent Wardpod d'un cluster Kubernetes. Collecte en lecture seule les vulnérabilités (scanner intégré), l'exposition et l'inventaire des images, et les envoie au service Wardpod.
 type: application
 version: 0.1.0
 appVersion: "0.1.0"

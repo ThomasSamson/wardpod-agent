@@ -5,3 +5,8 @@ Vérifier sa configuration :
   kubectl --namespace {{ .Release.Namespace }} exec deploy/{{ include "psa.fullname" . }}-agent -- wardpod config -check agent
 
 Le cluster apparaît dans la console (page « Clusters ») au premier snapshot reçu.
+{{- if eq .Values.collect.source "operator" }}
+
+ATTENTION : collect.source=operator (rapports du Trivy Operator) est obsolète et sera retiré dans une prochaine version. Passer au scanner intégré (collect.source=builtin) :
+https://github.com/ThomasSamson/wardpod-agent#passer-du-trivy-operator-au-scanner-intégré
+{{- end }}

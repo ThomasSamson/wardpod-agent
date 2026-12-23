@@ -161,11 +161,11 @@ type Collect struct {
 	// envoi en échec ; il double à chaque échec, sans dépasser Interval. Un
 	// Retry-After du serveur est respecté.
 	RetryInterval time.Duration `yaml:"retryInterval"`
-	// Source des vulnérabilités : auto (le Trivy Operator s'il est installé
-	// et lisible, sinon le scanner intégré), operator ou builtin.
+	// Source des vulnérabilités : builtin (scanner intégré), auto (vaut
+	// builtin) ou operator (rapports du Trivy Operator, obsolète).
 	Source string `yaml:"source"`
-	// SourceCheckInterval espace les réévaluations de la source en mode
-	// auto : installer ou retirer l'opérateur bascule sans redémarrage.
+	// SourceCheckInterval est sans effet : auto ne change plus de source.
+	// Gardé pour que les configurations existantes restent acceptées.
 	SourceCheckInterval time.Duration `yaml:"sourceCheckInterval"`
 	// InternalLoadBalancerAnnotations reconnaissent un load balancer interne,
 	// sous la forme clé=valeur (valeur sans casse) : sur un Service

@@ -1,4 +1,4 @@
-# Agent avec le Trivy Operator, jeton dans un Secret existant.
+# Agent avec le Trivy Operator (obsolète), jeton dans un Secret existant.
 cluster:
   name: edge-1
   environment: staging

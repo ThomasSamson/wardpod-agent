@@ -12,11 +12,9 @@ import (
 	"github.com/ThomasSamson/wardpod-agent/model"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/kubernetes"
-	"sigs.k8s.io/controller-runtime/pkg/envtest"
 )
 
 const testDigest = "sha256:c5b1261d6d3e43071626931fc004f70149baeba2c8ec672bd4f27761f8e1ad6b"
@@ -57,8 +55,9 @@ func runningPod(ctx context.Context, t *testing.T, kube kubernetes.Interface, ns
 	mustCreate(kube.CoreV1().Pods(ns).UpdateStatus(ctx, p, metav1.UpdateOptions{}))
 }
 
-func TestIntegrationSupervisorBuiltinThenOperator(t *testing.T) {
-	env, rc := startEnv(t)
+// En auto, le scanner intégré sert même si le Trivy Operator est installé.
+func TestIntegrationSupervisorAuto(t *testing.T) {
+	_, rc := startEnv(t, vulnCRD)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	kube := kubernetes.NewForConfigOrDie(rc)
@@ -93,7 +92,7 @@ func TestIntegrationSupervisorBuiltinThenOperator(t *testing.T) {
 	dest := &captureDest{ch: make(chan *model.Snapshot, 16)}
 	sup := &Supervisor{
 		Collect: config.Collect{Cluster: "it", Interval: time.Hour, Debounce: 100 * time.Millisecond, SyncTimeout: 20 * time.Second,
-			RetryInterval: time.Second, APITimeout: 10 * time.Second, Source: "auto", SourceCheckInterval: 500 * time.Millisecond},
+			RetryInterval: time.Second, APITimeout: 10 * time.Second, Source: "auto"},
 		Scanner: sc, Version: "test", RC: rc, Destination: dest, ShutdownTimeout: time.Second,
 	}
 	done := make(chan error, 1)
@@ -152,17 +151,6 @@ func TestIntegrationSupervisorBuiltinThenOperator(t *testing.T) {
 		}
 	}
 
-	// Le Trivy Operator s'installe : la collecte bascule sur ses rapports.
-	if _, err := envtest.InstallCRDs(env.Config, envtest.CRDInstallOptions{CRDs: []*apiextv1.CustomResourceDefinition{vulnCRD}}); err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(30 * time.Second)
-	for snap.Source != model.SourceOperator {
-		if time.Now().After(deadline) {
-			t.Fatal("bascule vers le Trivy Operator non faite")
-		}
-		snap = dest.next(t)
-	}
 	cancel()
 	if err := <-done; err != nil {
 		t.Fatal(err)

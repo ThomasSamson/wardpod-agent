@@ -74,11 +74,7 @@ func ValidateCollect(c config.Collect) error {
 		}
 	}
 	switch c.Source {
-	case "auto":
-		if c.SourceCheckInterval <= 0 {
-			errs = append(errs, fmt.Errorf("collect.sourceCheckInterval invalide : %s", c.SourceCheckInterval))
-		}
-	case model.SourceOperator, model.SourceBuiltin:
+	case "auto", model.SourceOperator, model.SourceBuiltin:
 	default:
 		errs = append(errs, fmt.Errorf("collect.source invalide : %q (auto, operator ou builtin)", c.Source))
 	}

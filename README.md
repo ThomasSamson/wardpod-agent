@@ -21,7 +21,7 @@ L'agent n'envoie **jamais** le contenu des images, ni celui des Secrets ou des C
 Un `ClusterRole` en lecture seule ([`templates/rbac.yaml`](charts/wardpod-agent/templates/rbac.yaml)) :
 
 - `get`, `list` et `watch` sur les pods, services, replicationcontrollers, replicasets, daemonsets, statefulsets, jobs, cronjobs, ingresses, routes Gateway API et IngressRoutes Traefik ;
-- les rapports du Trivy Operator (`vulnerabilityreports`, `sbomreports`) s'il est utilisé ;
+- les rapports du Trivy Operator (`vulnerabilityreports`, `sbomreports`), avec la source `operator` seulement (obsolète) ;
 - `create` sur `selfsubjectaccessreviews`, pour vérifier ses propres droits au démarrage.
 
 Aucun droit d'écriture, aucun accès aux Secrets.
@@ -30,17 +30,38 @@ Aucun droit d'écriture, aucun accès aux Secrets.
 
 Une seule destination sortante : la console (`agent.serverURL`), en HTTPS, avec un certificat vérifié. Une adresse `http://` est refusée hors `localhost`, sauf avec `agent.allowInsecure`. Les redirections sont refusées, pour que le jeton ne parte jamais ailleurs.
 
-Avec le scanner intégré, l'agent télécharge aussi la base de vulnérabilités ([wardpod-vulnerability-db](https://github.com/ThomasSamson/wardpod-vulnerability-db) : celle de Trivy complétée par OSV.dev, GitLab Advisory Database Community et les advisories des éditeurs ; celle d'Aqua en secours ; ou vos miroirs : `scanner.dbRepository`) et tire les images de ses workloads depuis leurs registres, pour en faire le SBOM.
+L'agent télécharge aussi la base de vulnérabilités ([wardpod-vulnerability-db](https://github.com/ThomasSamson/wardpod-vulnerability-db) : celle de Trivy complétée par OSV.dev, GitLab Advisory Database Community et les advisories des éditeurs ; celle d'Aqua en secours ; ou vos miroirs : `scanner.dbRepository`) et tire les images de ses workloads depuis leurs registres, pour en faire le SBOM.
 
 ## Sources des vulnérabilités
 
 `collect.source` :
 
-- `auto` (par défaut) : le Trivy Operator s'il est installé et lisible, sinon le scanner intégré ;
-- `operator` : uniquement les rapports du Trivy Operator. L'image allégée (`-slim`), sans trivy, suffit ;
-- `builtin` : le scanner intégré analyse lui-même les images en service, une fois par digest. Les registres privés se déclarent par un Secret `dockerconfigjson` (`scanner.registryAuth.existingSecret`) : voir [Registres privés](#registres-privés).
+- `builtin` : le scanner intégré analyse lui-même les images en service, une fois par digest. Les registres privés se déclarent par un Secret `dockerconfigjson` (`scanner.registryAuth.existingSecret`) : voir [Registres privés](#registres-privés) ;
+- `auto` (par défaut) : vaut `builtin`. L'agent ne cherche plus le Trivy Operator et ne change plus de source en cours de route ;
+- `operator` : **obsolète**, sera retiré dans une prochaine version. L'agent lit les rapports du Trivy Operator et le signale au démarrage.
 
 Avec `scanner.serverMatch`, l'agent ne fait que les SBOM, et la console y cherche les vulnérabilités. Il n'y a alors aucune base de vulnérabilités dans le cluster.
+
+### Passer du Trivy Operator au scanner intégré
+
+Concerne la source `operator`, et `auto` dans un cluster où le Trivy Operator est installé : après la mise à jour, l'agent y passe de lui-même au scanner intégré. À prévoir avant :
+
+- **Registres privés** : l'agent n'a pas les identifiants de l'opérateur. Créer le Secret décrit dans [Registres privés](#registres-privés) ; sans lui, ces images ne sont pas analysées.
+- **Mémoire** : 2 Gio au lieu des 512 Mio qui suffisaient avec l'opérateur. C'est la limite par défaut du chart : à rétablir si vous l'aviez baissée.
+- **Réseau** : le pod de l'agent doit joindre les registres de vos images et, sans `scanner.serverMatch`, celui de la base de vulnérabilités (`ghcr.io`, `mirror.gcr.io` en secours, ou vos miroirs).
+- **Disque** : jusqu'à 4 Gio de cache (`scanner.cache`), sur un `emptyDir` par défaut.
+- **Image** : si vous fixez vous-même l'image (`image.tag`, `image.digest`), prendre celle sans `-slim` : la variante allégée n'a pas trivy, et l'agent s'arrête au démarrage.
+
+```sh
+helm upgrade wardpod-agent oci://ghcr.io/thomassamson/charts/wardpod-agent --version <version> -n wardpod --reuse-values \
+  --set collect.source=builtin \
+  --set agent.resources.limits.memory=2Gi \
+  --set scanner.registryAuth.existingSecret=wardpod-scan-registry   # registres privés seulement
+```
+
+Installé par la commande `kubectl apply` de la console : dans « Clusters et sources », créer un nouveau jeton pour le cluster, lancer la commande proposée dans le même namespace, redémarrer l'agent (`kubectl -n <namespace> rollout restart deployment/wardpod-agent`), puis révoquer l'ancien jeton.
+
+La première analyse télécharge chaque image en service une fois : sa durée dépend de leur nombre et de leur taille. Une image construite ou chargée sur un nœud, sans digest de registre, ne peut pas être analysée. Une fois les images analysées, le Trivy Operator peut être désinstallé si rien d'autre ne s'en sert.
 
 ## Installation
 
@@ -65,7 +86,7 @@ Mise à jour : `helm upgrade wardpod-agent oci://ghcr.io/thomassamson/charts/war
 
 ### Registres privés
 
-Avec le scanner intégré, l'agent a besoin d'identifiants pour analyser les images d'un registre privé. Il les lit dans un Secret `dockerconfigjson` de son namespace ; un compte en lecture seule suffit :
+L'agent a besoin d'identifiants pour analyser les images d'un registre privé. Il les lit dans un Secret `dockerconfigjson` de son namespace ; un compte en lecture seule suffit :
 
 ```sh
 kubectl -n wardpod create secret docker-registry wardpod-scan-registry \
@@ -75,7 +96,6 @@ kubectl -n wardpod create secret docker-registry wardpod-scan-registry \
 
 Ajouter ensuite `--set scanner.registryAuth.existingSecret=wardpod-scan-registry` à la commande `helm install` ou `helm upgrade`.
 
-- Avec le Trivy Operator, ce Secret ne sert pas : l'opérateur utilise ses propres identifiants.
 - `imagePullSecrets` a un autre rôle : tirer l'image de l'agent lui-même.
 - Les identifiants sont lus au démarrage. S'ils changent, recréer le Secret puis redémarrer l'agent : `kubectl -n wardpod delete pod -l app.kubernetes.io/name=wardpod,app.kubernetes.io/component=agent`.
 

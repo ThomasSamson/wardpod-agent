@@ -35,11 +35,11 @@ collect:
   # à chaque échec, sans dépasser interval. Le Retry-After du serveur
   # (serveur saturé) est respecté.
   retryInterval: 15s
-  # Source des vulnérabilités : auto (le Trivy Operator s'il est installé
-  # et lisible, sinon le scanner intégré), operator ou builtin.
+  # Source des vulnérabilités : builtin (scanner intégré), auto (vaut
+  # builtin) ou operator (rapports du Trivy Operator, obsolète).
   source: auto
-  # Réévaluation de la source en mode auto : installer ou retirer
-  # l'opérateur bascule sans redémarrage.
+  # Sans effet : auto ne change plus de source. Gardé pour les
+  # configurations existantes.
   sourceCheckInterval: 5m0s
   # Exposition : un point d'entrée est supposé joignable depuis internet,
   # sauf s'il est reconnu interne. Le workload est alors exposé au cluster.

@@ -1,8 +1,8 @@
 # Images de l'agent Wardpod : une version de code, des images immuables ; la
 # configuration arrive à l'exécution par l'environnement. Les images de base
 # sont épinglées par digest.
-#   --target agent-slim : agent sans trivy, pour un cluster qui a le Trivy
-#                         Operator ;
+#   --target agent-slim : agent sans trivy, pour la commande mcp et la
+#                         source operator (obsolète) ;
 #   --target agent      : agent avec le scanner intégré (cible par défaut).
 
 FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS src
@@ -27,8 +27,7 @@ RUN go install github.com/google/go-licenses/v2@v2.0.1
 RUN set -eu; mkdir -p /out; \
     { echo "Logiciels tiers inclus dans l'agent Wardpod et leurs licences."; echo; sh scripts/third-party-licenses.sh go; } > /out/THIRD_PARTY_LICENSES
 
-# Binaire trivy du scanner intégré (utilisé quand le Trivy Operator est
-# absent). Version et sommes de contrôle épinglées ensemble : pour monter de
+# Binaire trivy du scanner intégré. Version et sommes de contrôle épinglées ensemble : pour monter de
 # version, reprendre les deux sommes dans trivy_<version>_checksums.txt de
 # la publication. Sa licence (Apache 2.0) accompagne le binaire.
 FROM --platform=$BUILDPLATFORM golang:1.27.5@sha256:69a66737734b5ce5a8fd0d5f4a6f2cfa052d4c5771d9617947b0603680551deb AS trivy
@@ -43,8 +42,8 @@ RUN set -eu; v=0.76.1; \
     echo "$sum  /tmp/trivy.tgz" | sha256sum -c -; \
     mkdir -p /out && tar -xzf /tmp/trivy.tgz -C /out trivy LICENSE
 
-# Agent seul, pour un cluster qui a le Trivy Operator (collect.source
-# operator) : environ 40 Mo.
+# Agent sans trivy : commande mcp, et collect.source operator (obsolète).
+# Environ 40 Mo.
 FROM gcr.io/distroless/static-debian13:nonroot@sha256:8ce6dd87e9823c5b48dcfb2c8604714ccb351ce59607327bcc4957448da279b5 AS agent-slim
 COPY --from=build /out/wardpod /usr/local/bin/wardpod
 COPY --from=licenses /out/THIRD_PARTY_LICENSES /usr/share/licenses/wardpod/THIRD_PARTY_LICENSES
