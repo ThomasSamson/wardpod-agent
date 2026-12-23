@@ -124,9 +124,8 @@ func TestScannerLifecycle(t *testing.T) {
 	if len(res.Vulns) != 1 || res.Vulns[0].Severity != "LOW" || res.Vulns[0].SeveritySource != "debian" || res.Vulns[0].Score != 9.8 || res.Vulns[0].ScoreSource != "nvd" || res.OSFamily != "alpine" || res.Vulns[0].Target != "alpine" {
 		t.Fatalf("résultat : %+v", res)
 	}
-	if notified.Load() == 0 {
-		t.Fatal("la collecte n'a pas été prévenue")
-	}
+	// La notification suit la publication du résultat : l'attendre.
+	waitFor(t, func() bool { return notified.Load() > 0 })
 	if _, err := os.Stat(s.sbomPath(dig)); err != nil {
 		t.Fatal("SBOM non gardé en cache")
 	}
