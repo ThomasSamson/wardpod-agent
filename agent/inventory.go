@@ -265,7 +265,7 @@ func (inv *inventory) setWanted(digests []string) bool {
 	return ready
 }
 
-// pending indique qu'un SBOM attend son premier chargement (mode -dump).
+// pending indique qu'un SBOM attend son premier chargement.
 func (inv *inventory) pending() bool {
 	inv.mu.Lock()
 	defer inv.mu.Unlock()

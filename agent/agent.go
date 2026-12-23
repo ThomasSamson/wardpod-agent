@@ -32,7 +32,17 @@ type Loop struct {
 	// lastSent : empreinte du dernier snapshot accepté (hors CollectedAt),
 	// lue et écrite par la seule boucle.
 	lastSent [sha256.Size]byte
+	// started : début de la boucle ; incomplete : des analyses ou des SBOM
+	// manquaient au dernier snapshot construit. Même règle d'accès.
+	started    time.Time
+	incomplete bool
 }
+
+// warmupWait borne l'attente du calme tant que des analyses manquent.
+const warmupWait = 2 * time.Minute
+
+// errWarmup : rien n'est encore analysé, l'envoi est reporté.
+var errWarmup = errors.New("premières analyses en cours")
 
 // fingerprint résume le contenu d'un snapshot, sans son heure de collecte
 // ni celle des rapports : une nouvelle analyse sans changement ne redemande
@@ -62,10 +72,16 @@ func (l *Loop) Run(ctx context.Context) {
 	retry.Stop()
 	defer retry.Stop()
 	failures := 0
+	l.started = time.Now()
 	attempt := func() {
 		l.Collector.RefreshRoutes(ctx)
 		err := l.push(ctx)
 		retry.Stop()
+		if errors.Is(err, errWarmup) {
+			slog.Info("premières analyses en cours : envoi reporté")
+			retry.Reset(min(warmupWait, l.Interval))
+			return
+		}
 		if err == nil || ctx.Err() != nil {
 			failures = 0
 			return
@@ -141,10 +157,15 @@ func (l *Loop) LastSuccess() time.Time {
 // waitQuiet attend que le Trivy Operator ait fini sa rafale d'écritures :
 // aucun changement pendant Debounce. Pendant un rescan, l'opérateur supprime
 // puis recrée ses rapports : pousser au milieu enverrait un état partiel.
-// L'attente est bornée par Interval pour qu'un flot continu n'empêche pas
-// tout envoi. Elle renvoie false si le contexte est annulé.
+// L'attente est bornée par Interval pour qu'un flot continu (pods éphémères)
+// n'empêche pas tout envoi, et par warmupWait tant que des analyses
+// manquent. Elle renvoie false si le contexte est annulé.
 func (l *Loop) waitQuiet(ctx context.Context) bool {
-	deadline := time.Now().Add(l.Interval)
+	limit := l.Interval
+	if l.incomplete {
+		limit = min(limit, warmupWait)
+	}
+	deadline := time.Now().Add(limit)
 	timer := time.NewTimer(l.Debounce)
 	defer timer.Stop()
 	for {
@@ -166,6 +187,12 @@ func (l *Loop) push(ctx context.Context) error {
 	if err != nil {
 		slog.Error("construction du snapshot", "err", err)
 		return err
+	}
+	l.incomplete = l.Collector.pending()
+	// Au démarrage, un inventaire vide ferait passer le cluster pour vide
+	// dans la console. Passé l'intervalle, il part : signal de vie.
+	if l.incomplete && len(snap.Reports) == 0 && l.LastSuccess().IsZero() && time.Since(l.started) < l.Interval {
+		return errWarmup
 	}
 	// Un pod qui apparaît puis disparaît (CronJob chaque minute) redemande
 	// un envoi sans rien changer : un snapshot identique au dernier accepté

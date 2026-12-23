@@ -90,8 +90,7 @@ func (b *BuiltinSource) Unscanned() []string {
 	return append([]string(nil), b.unscanned...)
 }
 
-// Pending indique que des images attendent leur première analyse (mode
-// -dump).
+// Pending indique que des images attendent leur première analyse.
 func (b *BuiltinSource) Pending() bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()

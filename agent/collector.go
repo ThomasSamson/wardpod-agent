@@ -289,6 +289,13 @@ func (c *Collector) notify() {
 	}
 }
 
+// pending indique que des images attendent leur première analyse, ou des
+// SBOM leur premier chargement, d'après le dernier snapshot construit.
+func (c *Collector) pending() bool {
+	inc, ok := c.source.(interface{ Pending() bool })
+	return ok && inc.Pending() || c.inv != nil && c.inv.pending()
+}
+
 // Changed reçoit un signal à chaque changement signalé par la source.
 func (c *Collector) Changed() <-chan struct{} { return c.changed }
 

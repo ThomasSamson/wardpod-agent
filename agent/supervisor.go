@@ -178,8 +178,7 @@ func WaitComplete(ctx context.Context, c *Collector) error {
 		if _, err := c.Snapshot(); err != nil {
 			return err
 		}
-		inc, ok := c.source.(interface{ Pending() bool })
-		if (!ok || !inc.Pending()) && (c.inv == nil || !c.inv.pending()) {
+		if !c.pending() {
 			return nil
 		}
 		select {
