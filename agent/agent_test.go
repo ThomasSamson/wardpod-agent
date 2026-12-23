@@ -601,6 +601,32 @@ func TestLoopRetriesAfterFailure(t *testing.T) {
 	}
 }
 
+// Un changement du cluster ne court-circuite pas le délai après un échec.
+func TestLoopChangeKeepsRetryDelay(t *testing.T) {
+	c := emptyCollector()
+	dest := &flakyDest{fail: 1, sent: make(chan struct{}, 10)}
+	l := &Loop{Collector: c, Destination: dest, Interval: time.Hour, RetryInterval: 400 * time.Millisecond, Debounce: time.Millisecond, ShutdownTimeout: time.Second}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go l.Run(ctx)
+	for dest.calls.Load() == 0 {
+		time.Sleep(time.Millisecond)
+	}
+	start := time.Now()
+	for range 10 {
+		c.notify()
+		time.Sleep(5 * time.Millisecond)
+	}
+	select {
+	case <-dest.sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("aucun nouvel essai après l'échec")
+	}
+	if d := time.Since(start); d < 300*time.Millisecond {
+		t.Fatalf("nouvel essai après %s, 400ms programmées", d)
+	}
+}
+
 type flakyDest struct {
 	fail  int32
 	calls atomic.Int32

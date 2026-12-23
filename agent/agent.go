@@ -91,6 +91,9 @@ func (l *Loop) Run(ctx context.Context) {
 			attempt()
 			ticker.Reset(l.Interval)
 		case <-l.Collector.Changed():
+			if failures > 0 {
+				continue // le nouvel essai programmé enverra l'état complet
+			}
 			if !l.waitQuiet(ctx) {
 				return
 			}
