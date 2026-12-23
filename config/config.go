@@ -96,7 +96,9 @@ func DefaultScanner() Scanner {
 // DefaultAgent : valeurs par défaut de la section agent.
 func DefaultAgent() Agent {
 	return Agent{
-		HTTPTimeout: time.Minute,
+		// Un gros cluster demande plus d'une minute à la console ; le proxy
+		// devant elle coupe vers 100 secondes.
+		HTTPTimeout: 100 * time.Second,
 		Listen:      ":8081",
 	}
 }

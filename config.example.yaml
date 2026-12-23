@@ -141,7 +141,7 @@ agent:
   # Autorise http:// hors de la boucle locale : le jeton circule en clair.
   allowInsecure: false
   # Délai maximal d'un envoi.
-  httpTimeout: 1m0s
+  httpTimeout: 1m40s
   # Adresse des sondes /healthz et /readyz.
   listen: :8081
 
