@@ -38,7 +38,7 @@ Avec le scanner intégré, l'agent télécharge aussi la base de vulnérabilité
 
 - `auto` (par défaut) : le Trivy Operator s'il est installé et lisible, sinon le scanner intégré ;
 - `operator` : uniquement les rapports du Trivy Operator. L'image allégée (`-slim`), sans trivy, suffit ;
-- `builtin` : le scanner intégré analyse lui-même les images en service, une fois par digest. Les registres privés se déclarent par un Secret `dockerconfigjson` (`scanner.registryAuth`).
+- `builtin` : le scanner intégré analyse lui-même les images en service, une fois par digest. Les registres privés se déclarent par un Secret `dockerconfigjson` (`scanner.registryAuth.existingSecret`) : voir [Registres privés](#registres-privés).
 
 Avec `scanner.serverMatch`, l'agent ne fait que les SBOM, et la console y cherche les vulnérabilités. Il n'y a alors aucune base de vulnérabilités dans le cluster.
 
@@ -62,6 +62,22 @@ helm install wardpod-agent oci://ghcr.io/thomassamson/charts/wardpod-agent --ver
 Le jeton passe par un Secret créé à part : avec `--set`, il resterait dans l'historique du shell et dans les values de la release. Les values sont décrites dans [`values.yaml`](charts/wardpod-agent/values.yaml) et vérifiées par `values.schema.json` : une clé mal orthographiée est refusée.
 
 Mise à jour : `helm upgrade wardpod-agent oci://ghcr.io/thomassamson/charts/wardpod-agent --version <version> -n wardpod --reuse-values`.
+
+### Registres privés
+
+Avec le scanner intégré, l'agent a besoin d'identifiants pour analyser les images d'un registre privé. Il les lit dans un Secret `dockerconfigjson` de son namespace ; un compte en lecture seule suffit :
+
+```sh
+kubectl -n wardpod create secret docker-registry wardpod-scan-registry \
+  --docker-server=registry.example.com \
+  --docker-username='<utilisateur>' --docker-password='<jeton>'
+```
+
+Ajouter ensuite `--set scanner.registryAuth.existingSecret=wardpod-scan-registry` à la commande `helm install` ou `helm upgrade`.
+
+- Avec le Trivy Operator, ce Secret ne sert pas : l'opérateur utilise ses propres identifiants.
+- `imagePullSecrets` a un autre rôle : tirer l'image de l'agent lui-même.
+- Les identifiants sont lus au démarrage. S'ils changent, recréer le Secret puis redémarrer l'agent : `kubectl -n wardpod delete pod -l app.kubernetes.io/name=wardpod,app.kubernetes.io/component=agent`.
 
 ## Vérifier les images et le chart
 
