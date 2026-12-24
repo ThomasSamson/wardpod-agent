@@ -193,9 +193,13 @@ type Vulnerability struct {
 	Score            float64 `json:"score,omitempty"`
 	ScoreSource      string  `json:"scoreSource,omitempty"`
 	CVSSVector       string  `json:"cvssVector,omitempty"` // vecteur CVSS v3 de ScoreSource, vide si inconnu
-	// NoCode : le paquet n'installe ni programme ni bibliothèque (en-têtes,
-	// documentation, traductions) ; absent si c'est inconnu. Champ ajouté
-	// sans rupture.
+	// LocalAccess : la faille exige d'être déjà dans la machine (compte local
+	// ou accès physique), d'après toutes les sources qui la décrivent ; absent
+	// si une seule dit le contraire, ou si c'est inconnu. Champ ajouté sans
+	// rupture.
+	LocalAccess bool `json:"localAccess,omitempty"`
+	// NoCode : paquet d'en-têtes du noyau, sans programme ni bibliothèque ;
+	// absent si c'est inconnu. Champ ajouté sans rupture.
 	NoCode        bool   `json:"noCode,omitempty"`
 	Title         string `json:"title,omitempty"`
 	PrimaryLink   string `json:"primaryLink,omitempty"`

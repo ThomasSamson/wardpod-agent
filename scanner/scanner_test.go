@@ -386,10 +386,13 @@ func TestNoCode(t *testing.T) {
 		want  bool
 	}{
 		{nil, false}, // liste inconnue
-		{[]string{"/usr/include/linux/tcp.h", "/usr/share/doc/linux-libc-dev/copyright"}, true},
-		{[]string{"usr/include/openssl/ssl.h"}, true}, // apk : sans « / » initial
-		{[]string{"/usr/lib/linux/uapi/x86/asm/kvm.h"}, true},
+		{[]string{"/usr/include/linux/version.h", "/usr/lib/linux/uapi/x86/asm/kvm.h", "/usr/share/doc/linux-libc-dev/copyright"}, true},
+		{[]string{"usr/include/linux/version.h"}, true}, // apk : sans « / » initial
+		{[]string{"/usr/include/boost/asio.hpp", "/usr/include/boost/a.h"}, false},
+		{[]string{"/usr/include/nlohmann/json.h"}, false}, // peut être compilé dans l'application
 		{[]string{"/usr/share/doc/openssh-client/copyright", "/usr/bin/ssh"}, false},
+		{[]string{"/usr/share/doc/x11-common/copyright"}, false}, // ses scripts, dans /etc, manquent à la liste de dpkg
+		{[]string{"/usr/include/linux/version.h", "/usr/bin/x-config"}, false},
 		{[]string{"/usr/share/ca-certificates/mozilla/x.crt"}, false},
 		{[]string{"/usr/lib/python3/dist-packages/x.py"}, false},
 	} {
@@ -400,7 +403,7 @@ func TestNoCode(t *testing.T) {
 	dir := t.TempDir()
 	report, sbom := filepath.Join(dir, "r.json"), filepath.Join(dir, "s.cdx.json")
 	const dev, ssh = "pkg:deb/debian/linux-libc-dev@6.1", "pkg:deb/debian/openssh-client@9.2"
-	os.WriteFile(report, []byte(`{"Results":[{"Packages":[{"Identifier":{"PURL":"`+dev+`"},"InstalledFiles":["/usr/include/a.h"]},{"Identifier":{"PURL":"`+ssh+`"},"InstalledFiles":["/usr/bin/ssh"]}]}]}`), 0o600)
+	os.WriteFile(report, []byte(`{"Results":[{"Packages":[{"Identifier":{"PURL":"`+dev+`"},"InstalledFiles":["/usr/include/linux/version.h"]},{"Identifier":{"PURL":"`+ssh+`"},"InstalledFiles":["/usr/bin/ssh"]}]}]}`), 0o600)
 	os.WriteFile(sbom, []byte(`{"components":[{"purl":"`+dev+`","name":"linux-libc-dev"},{"purl":"`+ssh+`","name":"openssh-client"}]}`), 0o600)
 	if err := addRuntimes(report, sbom, "debian", nil); err != nil {
 		t.Fatal(err)
@@ -412,5 +415,27 @@ echo '{"Results":[{"Target":"debian","Vulnerabilities":[{"VulnerabilityID":"CVE-
 	_, _, vulns, err := (&trivy{path: p, cacheDir: dir}).match(context.Background(), sbom)
 	if err != nil || len(vulns) != 2 || !vulns[0].NoCode || vulns[1].NoCode {
 		t.Fatalf("%+v %v", vulns, err)
+	}
+}
+
+// L'accès local ne compte que si toutes les sources le disent.
+func TestLocalAccess(t *testing.T) {
+	const local, file, network = "CVSS:3.1/AV:L/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H", "CVSS:3.1/AV:L/AC:L/PR:N/UI:R/S:U/C:H/I:H/A:H", "CVSS:3.1/AV:N/AC:L/PR:L/UI:N/S:U/C:H/I:H/A:H"
+	for name, tt := range map[string]struct {
+		scores map[string]cvss
+		want   bool
+	}{
+		"aucune source":          {nil, false},
+		"note sans vecteur":      {map[string]cvss{"nvd": {V3Score: 7}}, false},
+		"toutes locales":         {map[string]cvss{"nvd": {V3Vector: local}, "redhat": {V3Vector: "CVSS:3.0/AV:P/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}}, true},
+		"fichier piégé":          {map[string]cvss{"nvd": {V3Vector: file}}, false},
+		"une source sans compte": {map[string]cvss{"nvd": {V3Vector: local}, "redhat": {V3Vector: file}}, false},
+		"une source en réseau":   {map[string]cvss{"nvd": {V3Vector: local}, "ghsa": {V3Vector: network}}, false},
+		"CVSS 4 en réseau":       {map[string]cvss{"nvd": {V3Vector: local, V40Vector: "CVSS:4.0/AV:N/AC:L/AT:N/PR:N/UI:N"}}, false},
+		"CVSS 2 en réseau":       {map[string]cvss{"nvd": {V3Vector: local, V2Vector: "AV:N/AC:L/Au:N/C:P/I:P/A:P"}}, false},
+	} {
+		if got := localAccess(tt.scores); got != tt.want {
+			t.Errorf("%s : %v", name, got)
+		}
 	}
 }

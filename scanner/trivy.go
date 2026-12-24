@@ -326,24 +326,61 @@ func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 // noCodeProperty marque, dans le SBOM, un paquet sans code (noCode).
 const noCodeProperty = "wardpod:noCode"
 
-// noCode dit si un paquet du système n'installe que des en-têtes, de la
-// documentation ou des traductions : ses vulnérabilités n'ont rien à
-// exploiter dans le conteneur (en-têtes du noyau, linux-libc-dev). Sans
-// liste de fichiers, on ne sait pas : non. dpkg omet de sa liste les liens
-// symboliques, dont la cible est à un autre paquet, analysé à part, et les
-// fichiers de configuration.
+// noCode dit si un paquet du système n'apporte que les en-têtes du noyau
+// (linux-libc-dev, linux-headers, kernel-headers) : ses vulnérabilités sont
+// celles du noyau, qui est celui du nœud, jamais dans le conteneur. Les autres
+// paquets d'en-têtes ne comptent pas : une bibliothèque C++ peut n'être faite
+// que d'en-têtes, compilés dans l'application. Ni ceux de documentation seule :
+// dpkg omet de sa liste les fichiers de configuration, donc des scripts
+// (x11-common), et les liens symboliques. Sans liste de fichiers : non.
 func noCode(files []string) bool {
+	kernel := false
 	for _, f := range files {
 		f = "/" + strings.TrimPrefix(f, "/")
+		kernel = kernel || f == "/usr/include/linux/version.h"
 		if !strings.HasSuffix(f, ".h") && !slices.ContainsFunc(noCodeDirs, func(d string) bool { return strings.HasPrefix(f, d) }) {
 			return false
 		}
 	}
-	return len(files) > 0
+	return kernel
 }
 
 var noCodeDirs = []string{"/usr/include/", "/usr/share/doc/", "/usr/share/man/", "/usr/share/info/", "/usr/share/licenses/",
 	"/usr/share/locale/", "/usr/share/lintian/", "/usr/share/bug/"}
+
+// cvss est la note d'une source (nvd, redhat…).
+type cvss struct {
+	V3Score   float64 `json:"V3Score"`
+	V3Vector  string  `json:"V3Vector"`
+	V40Vector string  `json:"V40Vector"`
+	V2Vector  string  `json:"V2Vector"`
+}
+
+// localAccess dit si la faille exige d'être déjà dans la machine : accès
+// physique, ou local avec un compte. « Local » sans compte ne suffit pas :
+// c'est ainsi que sont notées les failles d'analyse de fichier, qu'un fichier
+// envoyé à un service exposé déclenche. Les sources se contredisent souvent :
+// une seule qui n'exige pas cet accès suffit à répondre non, pour ne jamais
+// sous-estimer une faille.
+func localAccess(scores map[string]cvss) bool {
+	known := false
+	for _, c := range scores {
+		if m := strings.Split(c.V2Vector, "/"); slices.Contains(m, "AV:N") || slices.Contains(m, "AV:A") {
+			return false
+		}
+		for _, v := range []string{c.V3Vector, c.V40Vector} {
+			if v == "" {
+				continue
+			}
+			known = true
+			m := strings.Split(v, "/")
+			if !slices.Contains(m, "AV:P") && !(slices.Contains(m, "AV:L") && (slices.Contains(m, "PR:L") || slices.Contains(m, "PR:H"))) {
+				return false
+			}
+		}
+	}
+	return known
+}
 
 // trivyReport reprend les champs utiles du rapport JSON de trivy.
 type trivyReport struct {
@@ -368,11 +405,7 @@ type trivyReport struct {
 			PkgIdentifier    struct {
 				PURL string `json:"PURL"`
 			} `json:"PkgIdentifier"`
-			CVSS map[string]struct {
-				V3Score  float64 `json:"V3Score"`
-				V3Vector string  `json:"V3Vector"`
-				V2Score  float64 `json:"V2Score"`
-			} `json:"CVSS"`
+			CVSS map[string]cvss `json:"CVSS"`
 		} `json:"Vulnerabilities"`
 	} `json:"Results"`
 }
@@ -417,7 +450,7 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 			score, scoreSource := cvssScore(v.SeveritySource, v.CVSS)
 			vulns = append(vulns, model.Vulnerability{
 				ID: v.VulnerabilityID, Package: v.PkgName, InstalledVersion: v.InstalledVersion, FixedVersion: v.FixedVersion,
-				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, CVSSVector: v.CVSS[scoreSource].V3Vector, NoCode: withoutCode[v.PkgIdentifier.PURL], Title: v.Title,
+				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, CVSSVector: v.CVSS[scoreSource].V3Vector, LocalAccess: localAccess(v.CVSS), NoCode: withoutCode[v.PkgIdentifier.PURL], Title: v.Title,
 				PrimaryLink: v.PrimaryURL, Target: target, PURL: v.PkgIdentifier.PURL, PublishedDate: v.PublishedDate,
 			})
 		}
@@ -428,19 +461,15 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 // cvssScore choisit le score CVSS v3 de la source de la sévérité, sinon
 // celui du NVD, sinon le plus élevé : comme le Trivy Operator. Il renvoie
 // aussi la source retenue, vide sans score.
-func cvssScore(source string, cvss map[string]struct {
-	V3Score  float64 `json:"V3Score"`
-	V3Vector string  `json:"V3Vector"`
-	V2Score  float64 `json:"V2Score"`
-}) (float64, string) {
-	if c, ok := cvss[source]; ok && c.V3Score > 0 {
+func cvssScore(source string, scores map[string]cvss) (float64, string) {
+	if c, ok := scores[source]; ok && c.V3Score > 0 {
 		return c.V3Score, source
 	}
-	if c, ok := cvss["nvd"]; ok && c.V3Score > 0 {
+	if c, ok := scores["nvd"]; ok && c.V3Score > 0 {
 		return c.V3Score, "nvd"
 	}
 	best, bestSource := 0.0, ""
-	for s, c := range cvss {
+	for s, c := range scores {
 		if c.V3Score > best || (c.V3Score == best && best > 0 && s < bestSource) {
 			best, bestSource = c.V3Score, s
 		}
