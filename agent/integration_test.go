@@ -13,6 +13,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	apiextv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -147,6 +148,14 @@ func TestIntegrationCollector(t *testing.T) {
 		Spec:       networkingv1.IngressSpec{DefaultBackend: &networkingv1.IngressBackend{Service: &networkingv1.IngressServiceBackend{Name: "absent", Port: networkingv1.ServiceBackendPort{Number: 80}}}},
 	}, metav1.CreateOptions{}))
 
+	// Droits du jeton et NetworkPolicy du ReplicaSet (compte par défaut).
+	mustCreate(kube.RbacV1().ClusterRoleBindings().Create(ctx, &rbacv1.ClusterRoleBinding{
+		ObjectMeta: metav1.ObjectMeta{Name: "trop-large"},
+		RoleRef:    rbacv1.RoleRef{APIGroup: rbacGroup, Kind: "ClusterRole", Name: "cluster-admin"},
+		Subjects:   []rbacv1.Subject{{Kind: "ServiceAccount", Namespace: ns, Name: "default"}},
+	}, metav1.CreateOptions{}))
+	mustCreate(kube.NetworkingV1().NetworkPolicies(ns).Create(ctx, &networkingv1.NetworkPolicy{ObjectMeta: metav1.ObjectMeta{Name: "refus"}}, metav1.CreateOptions{}))
+
 	reports := dyn.Resource(gvrVulnReports).Namespace(ns)
 	mustCreate(reports.Create(ctx, vulnReport(ns, "replicaset-web-abc-web", "ReplicaSet", "web-abc", "web", "CVE-2026-0001"), metav1.CreateOptions{}))
 	mustCreate(reports.Create(ctx, vulnReport(ns, "pod-etcd-node1-etcd", "Pod", "etcd-node1", "etcd", "CVE-2026-0002"), metav1.CreateOptions{}))
@@ -179,6 +188,12 @@ func TestIntegrationCollector(t *testing.T) {
 	}
 	if len(web.Containers) != 1 || !slices.Equal(web.Containers[0].Security.DangerousCaps, []string{"NET_ADMIN"}) {
 		t.Errorf("securityContext mal lu : %+v", web.Containers)
+	}
+	if s := web.Containers[0].Security; !s.TokenChecked || !slices.Equal(s.TokenRights, []string{model.TokenClusterAdmin}) {
+		t.Errorf("droits du jeton mal lus : %+v", s)
+	}
+	if web.NetworkIngress != model.NetworkIngressDenied {
+		t.Errorf("NetworkPolicy mal lue : %q", web.NetworkIngress)
 	}
 	etcd := byName["etcd-node1"]
 	if !etcd.Running || etcd.OwnerKind != "Node" || etcd.Exposure != model.ExposureInternet || !etcd.Containers[0].Security.HostNamespaces {

@@ -323,8 +323,9 @@ type trivyReport struct {
 				PURL string `json:"PURL"`
 			} `json:"PkgIdentifier"`
 			CVSS map[string]struct {
-				V3Score float64 `json:"V3Score"`
-				V2Score float64 `json:"V2Score"`
+				V3Score  float64 `json:"V3Score"`
+				V3Vector string  `json:"V3Vector"`
+				V2Score  float64 `json:"V2Score"`
 			} `json:"CVSS"`
 		} `json:"Vulnerabilities"`
 	} `json:"Results"`
@@ -370,7 +371,7 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 			score, scoreSource := cvssScore(v.SeveritySource, v.CVSS)
 			vulns = append(vulns, model.Vulnerability{
 				ID: v.VulnerabilityID, Package: v.PkgName, InstalledVersion: v.InstalledVersion, FixedVersion: v.FixedVersion,
-				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, Title: v.Title,
+				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, CVSSVector: v.CVSS[scoreSource].V3Vector, Title: v.Title,
 				PrimaryLink: v.PrimaryURL, Target: target, PURL: v.PkgIdentifier.PURL, PublishedDate: v.PublishedDate,
 			})
 		}
@@ -382,8 +383,9 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 // celui du NVD, sinon le plus élevé : comme le Trivy Operator. Il renvoie
 // aussi la source retenue, vide sans score.
 func cvssScore(source string, cvss map[string]struct {
-	V3Score float64 `json:"V3Score"`
-	V2Score float64 `json:"V2Score"`
+	V3Score  float64 `json:"V3Score"`
+	V3Vector string  `json:"V3Vector"`
+	V2Score  float64 `json:"V2Score"`
 }) (float64, string) {
 	if c, ok := cvss[source]; ok && c.V3Score > 0 {
 		return c.V3Score, source

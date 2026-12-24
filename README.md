@@ -8,9 +8,9 @@ Ce dépôt contient tout ce qui tourne dans votre cluster : le code de l'agent, 
 
 Un état complet du cluster, à intervalle régulier (`collect.interval`, 10 min par défaut) et après chaque rafale de changements. Le format est le contrat [`model.Snapshot`](model/snapshot.go) :
 
-- **Workloads** : namespace, type, nom et propriétaire ; s'il tourne ; son exposition (internet, cluster, aucune) et les objets qui l'exposent (Service, Ingress, routes Gateway API et Traefik) ;
-- **Conteneurs** : nom, image, et le résumé de leur `securityContext` (privilégié, espaces de noms de l'hôte, `hostPath`, root possible, élévation de privilèges, capacités dangereuses, système de fichiers en lecture seule, montage du jeton de compte de service) ;
-- **Vulnérabilités** des images, par digest : identifiant (CVE…), paquet, version installée et corrigée, sévérité, score, lien, date de publication ;
+- **Workloads** : namespace, type, nom et propriétaire ; s'il tourne ; son exposition (internet, cluster, aucune) et les objets qui l'exposent (Service, Ingress, routes Gateway API et Traefik) ; si les NetworkPolicies limitent l'entrée (ouverte, limitée, fermée) ;
+- **Conteneurs** : nom, image, et le résumé de leur `securityContext` (privilégié, espaces de noms de l'hôte, `hostPath`, root possible, élévation de privilèges, capacités dangereuses, système de fichiers en lecture seule, montage du jeton de compte de service et ses droits sensibles) ;
+- **Vulnérabilités** des images, par digest : identifiant (CVE…), paquet, version installée et corrigée, sévérité, score et vecteur CVSS, lien, date de publication ;
 - **Inventaire** (`collect.inventory`) : le SBOM CycloneDX de chaque image en service (paquets, versions, licences, purl) ;
 - le nom du cluster, son environnement, la version de l'agent et le nom de son pod.
 
@@ -20,7 +20,8 @@ L'agent n'envoie **jamais** le contenu des images, ni celui des Secrets ou des C
 
 Un `ClusterRole` en lecture seule ([`templates/rbac.yaml`](charts/wardpod-agent/templates/rbac.yaml)) :
 
-- `get`, `list` et `watch` sur les pods, services, replicationcontrollers, replicasets, daemonsets, statefulsets, jobs, cronjobs, ingresses, routes Gateway API et IngressRoutes Traefik ;
+- `get`, `list` et `watch` sur les pods, services, replicationcontrollers, replicasets, daemonsets, statefulsets, jobs, cronjobs, ingresses, networkpolicies, routes Gateway API et IngressRoutes Traefik ;
+- `get`, `list` et `watch` sur les serviceaccounts, roles, rolebindings, clusterroles et clusterrolebindings, pour savoir ce que permettrait le jeton d'un pod compromis (lire les Secrets, créer des pods, administrer le cluster). Le calcul se fait dans l'agent : seul ce verdict est envoyé, jamais les rôles. Droits facultatifs, comme `networkpolicies` : sans eux, l'agent fonctionne et la console affiche « inconnu » ;
 - les rapports du Trivy Operator (`vulnerabilityreports`, `sbomreports`), avec la source `operator` seulement (obsolète) ;
 - `create` sur `selfsubjectaccessreviews`, pour vérifier ses propres droits au démarrage.
 

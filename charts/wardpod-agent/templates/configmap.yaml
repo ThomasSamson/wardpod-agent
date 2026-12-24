@@ -15,6 +15,8 @@ data:
   WP_COLLECT_SOURCE: {{ .Values.collect.source | quote }}
   WP_COLLECT_INTERNAL_GATEWAYS: {{ .Values.collect.internalGateways | toJson | quote }}
   WP_COLLECT_INTERNAL_GATEWAY_CLASSES: {{ .Values.collect.internalGatewayClasses | toJson | quote }}
+  WP_COLLECT_INTERNAL_INGRESS_CLASSES: {{ .Values.collect.internalIngressClasses | toJson | quote }}
+  WP_COLLECT_INTERNAL_ENTRY_POINTS: {{ .Values.collect.internalEntryPoints | toJson | quote }}
   WP_COLLECT_INVENTORY: {{ .Values.collect.inventory | quote }}
   WP_SCANNER_CACHE_DIR: /var/cache/wardpod
   WP_SCANNER_SERVER_MATCH: {{ .Values.scanner.serverMatch | quote }}

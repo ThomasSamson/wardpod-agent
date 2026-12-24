@@ -54,9 +54,14 @@ func DefaultCollect() Collect {
 			"service.beta.kubernetes.io/openstack-internal-load-balancer=true",
 			"service.beta.kubernetes.io/scw-loadbalancer-private=true",
 			"lb.stackit.cloud/internal-lb=true",
+			"alb.ingress.kubernetes.io/scheme=internal",
+			"kubernetes.io/ingress.class=gce-internal",
+			"appgw.ingress.kubernetes.io/use-private-ip=true",
 		},
 		InternalGateways:       []string{},
 		InternalGatewayClasses: []string{},
+		InternalIngressClasses: []string{},
+		InternalEntryPoints:    []string{},
 		Inventory:              true,
 		SBOMBatch:              20,
 	}
@@ -171,7 +176,7 @@ type Collect struct {
 	SourceCheckInterval time.Duration `yaml:"sourceCheckInterval"`
 	// InternalLoadBalancerAnnotations reconnaissent un load balancer interne,
 	// sous la forme clé=valeur (valeur sans casse) : sur un Service
-	// LoadBalancer, ou dans spec.infrastructure.annotations d'une Gateway. Le
+	// LoadBalancer, sur un Ingress, ou dans spec.infrastructure.annotations d'une Gateway. Le
 	// workload est alors exposé au cluster, pas sur internet.
 	InternalLoadBalancerAnnotations []string `yaml:"internalLoadBalancerAnnotations"`
 	// InternalGateways (namespace/nom) et InternalGatewayClasses désignent
@@ -179,6 +184,11 @@ type Collect struct {
 	// que si toutes ses Gateways le sont.
 	InternalGateways       []string `yaml:"internalGateways"`
 	InternalGatewayClasses []string `yaml:"internalGatewayClasses"`
+	// InternalIngressClasses : classes d'Ingress servies sur le seul réseau
+	// privé. InternalEntryPoints : entryPoints de Traefik dans le même cas ;
+	// une route n'est interne que si elle les nomme et qu'ils le sont tous.
+	InternalIngressClasses []string `yaml:"internalIngressClasses"`
+	InternalEntryPoints    []string `yaml:"internalEntryPoints"`
 	// Inventory transmet l'inventaire logiciel des images (leur SBOM) au
 	// serveur. SBOMBatch borne le nombre de SBOM complets par lot
 	// (POST /api/v1/sboms) : les lots partent à la suite, après le snapshot.

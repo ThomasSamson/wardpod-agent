@@ -109,6 +109,18 @@
             "type": "string"
           }
         },
+        "internalIngressClasses": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "internalEntryPoints": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
         "inventory": {
           "type": "boolean"
         }

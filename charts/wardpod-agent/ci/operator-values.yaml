@@ -9,3 +9,5 @@ collect:
   source: operator
   internalGateways: [infra/passerelle-privee]
   internalGatewayClasses: [interne]
+  internalIngressClasses: [nginx-interne]
+  internalEntryPoints: [prive]

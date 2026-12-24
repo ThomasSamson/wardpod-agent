@@ -44,8 +44,8 @@ collect:
   # Exposition : un point d'entrée est supposé joignable depuis internet,
   # sauf s'il est reconnu interne. Le workload est alors exposé au cluster.
   # Annotations (clé=valeur, valeur sans casse) d'un load balancer interne,
-  # lues sur les Services LoadBalancer et dans spec.infrastructure.annotations
-  # des Gateways. Un load balancer interne ouvre aussi des ports de nœud :
+  # lues sur les Services LoadBalancer, les Ingress et dans
+  # spec.infrastructure.annotations des Gateways. Un load balancer interne ouvre aussi des ports de nœud :
   # on les suppose filtrés par le pare-feu du fournisseur.
   internalLoadBalancerAnnotations:
     - service.beta.kubernetes.io/aws-load-balancer-internal=true
@@ -56,12 +56,20 @@ collect:
     - service.beta.kubernetes.io/openstack-internal-load-balancer=true
     - service.beta.kubernetes.io/scw-loadbalancer-private=true
     - lb.stackit.cloud/internal-lb=true
+    - alb.ingress.kubernetes.io/scheme=internal
+    - kubernetes.io/ingress.class=gce-internal
+    - appgw.ingress.kubernetes.io/use-private-ip=true
   # Gateways (namespace/nom) et classes de Gateway joignables du seul réseau
   # privé. Une route Gateway API n'est interne que si toutes ses Gateways
   # parentes le sont ; une route rattachée à un Service (maillage) l'est
   # toujours.
   internalGateways: []
   internalGatewayClasses: []
+  # Classes d'Ingress et entryPoints de Traefik joignables du seul réseau
+  # privé. Une route Traefik n'est interne que si elle nomme ses entryPoints
+  # et qu'ils le sont tous.
+  internalIngressClasses: []
+  internalEntryPoints: []
   # Inventaire logiciel : l'agent déclare l'empreinte du SBOM de chaque
   # image en service (SbomReport du Trivy Operator, ou SBOM du scanner
   # intégré) et transmet ses composants quand le serveur ne les a pas.

@@ -17,7 +17,15 @@ rules:
     resources: [jobs, cronjobs]
     verbs: [get, list, watch]
   - apiGroups: [networking.k8s.io]
-    resources: [ingresses]
+    resources: [ingresses, networkpolicies]
+    verbs: [get, list, watch]
+  # Droits du jeton de chaque pod : l'agent les calcule sur place et n'envoie
+  # que le verdict. Facultatif, comme networkpolicies.
+  - apiGroups: [""]
+    resources: [serviceaccounts]
+    verbs: [get, list, watch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [roles, rolebindings, clusterroles, clusterrolebindings]
     verbs: [get, list, watch]
   {{- if and (eq .Values.collect.source "operator") .Values.scanner.serverMatch }}
   # SbomReport du Trivy Operator (source operator, obsolète) : le serveur y

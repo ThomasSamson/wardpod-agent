@@ -55,6 +55,11 @@ collect:
   # cluster, pas sur internet.
   internalGateways: []
   internalGatewayClasses: []
+  # Même chose pour les classes d'Ingress et les entryPoints de Traefik (une
+  # route n'est interne que si elle nomme ses entryPoints et qu'ils le sont
+  # tous).
+  internalIngressClasses: []
+  internalEntryPoints: []
   # Inventaire logiciel : transmet les composants des images en service,
   # d'après leur SBOM.
   inventory: true

@@ -22,6 +22,7 @@ import (
 	authzv1 "k8s.io/api/authorization/v1"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -204,6 +205,9 @@ type Collector struct {
 		cj  func() []*batchv1.CronJob
 		pod func() []*corev1.Pod
 		svc func() []*corev1.Service
+		// Droits facultatifs : nil si l'agent ne peut pas les lire.
+		netpol func() []*networkingv1.NetworkPolicy
+		rbac   *rbacListers
 	}
 	routes    map[string]*routeInformer // par resource.group
 	ingresses func() ([]*unstructuredIngress, error)
@@ -337,7 +341,10 @@ func (c *Collector) Start(ctx context.Context) error {
 		l, err := ingL.List(all)
 		out := make([]*unstructuredIngress, 0, len(l))
 		for _, i := range l {
-			u := &unstructuredIngress{Namespace: i.Namespace, Name: i.Name}
+			u := &unstructuredIngress{Namespace: i.Namespace, Name: i.Name, Annotations: i.Annotations}
+			if i.Spec.IngressClassName != nil {
+				u.Class = *i.Spec.IngressClassName
+			}
 			if b := i.Spec.DefaultBackend; b != nil && b.Service != nil {
 				u.Services = append(u.Services, b.Service.Name)
 			}
@@ -355,6 +362,7 @@ func (c *Collector) Start(ctx context.Context) error {
 		}
 		return out, err
 	}
+	c.registerOptional(ctx)
 	if err := c.source.Register(c); err != nil {
 		return err
 	}
@@ -380,6 +388,29 @@ func (c *Collector) Start(ctx context.Context) error {
 	c.ready.Store(true)
 	slog.Info("caches synchronisés", "routes", len(c.routes))
 	return nil
+}
+
+// registerOptional observe les ressources qui affinent le chemin d'attaque.
+// Un agent mis à jour sans ses nouveaux droits continue sans elles : le
+// serveur reçoit « inconnu » et ne change pas le score.
+func (c *Collector) registerOptional(ctx context.Context) {
+	granted := func(what string, grs ...GroupResource) bool {
+		for _, gr := range grs {
+			if err := c.allowed(ctx, gr); err != nil {
+				slog.Warn(what+" ignorées : mettre à jour le ClusterRole de l'agent", "err", err)
+				return false
+			}
+		}
+		return true
+	}
+	all := labels.Everything()
+	if granted("NetworkPolicies", GroupResource{"networking.k8s.io", "networkpolicies"}) {
+		l := c.typed.Networking().V1().NetworkPolicies().Lister()
+		c.listers.netpol = func() []*networkingv1.NetworkPolicy { r, _ := l.List(all); return r }
+	}
+	if granted("permissions des ServiceAccounts", rbacResources...) {
+		c.listers.rbac = newRBACListers(c.typed)
+	}
 }
 
 // dynamicInformer enregistre un informer dynamique allégé.
@@ -437,6 +468,8 @@ func (c *Collector) RefreshRoutes(ctx context.Context) {
 
 type unstructuredIngress struct {
 	Namespace, Name string
+	Class           string
+	Annotations     map[string]string
 	Services        []string
 }
 
@@ -512,7 +545,7 @@ func (c *Collector) entrypoints(policy exposurePolicy) entrypoints {
 	if ings, err := c.ingresses(); err == nil {
 		for _, i := range ings {
 			for _, s := range i.Services {
-				eps.add(i.Namespace, s, "Ingress/"+i.Name, false)
+				eps.add(i.Namespace, s, "Ingress/"+i.Name, policy.internalIngress(i))
 			}
 		}
 	}
@@ -544,7 +577,14 @@ func (c *Collector) entrypoints(policy exposurePolicy) entrypoints {
 			continue
 		}
 		for _, u := range list(ri) {
-			addRouteBackends(eps, ri.style, u, ri.style == gateway && routeInternal(u, internalGws, policy))
+			var internal bool
+			if ri.style == gateway {
+				internal = routeInternal(u, internalGws, policy)
+			} else {
+				names, _, _ := unstructured.NestedStringSlice(u.Object, "spec", "entryPoints")
+				internal = policy.internalEntryPoints(names)
+			}
+			addRouteBackends(eps, ri.style, u, internal)
 		}
 	}
 	return eps
@@ -641,6 +681,11 @@ func (c *Collector) Snapshot() (*model.Snapshot, error) {
 	services := c.listers.svc()
 	policy := newExposurePolicy(c.cfg)
 	eps := c.entrypoints(policy)
+	access := c.listers.rbac.index()
+	var netpols []*networkingv1.NetworkPolicy
+	if c.listers.netpol != nil {
+		netpols = c.listers.netpol()
+	}
 
 	var unscanned []string
 	if u, ok := c.source.(interface{ Unscanned() []string }); ok {
@@ -689,13 +734,21 @@ func (c *Collector) Snapshot() (*model.Snapshot, error) {
 			w.Running = tpl.running
 			w.OwnerKind, w.OwnerName = tpl.ownerKind, tpl.ownerName
 			w.Exposure, w.ExposedVia = resolveExposure(key.Namespace, tpl.labels, tpl.spec, services, eps, policy)
+			if c.listers.netpol != nil {
+				w.NetworkIngress = networkIngress(key.Namespace, tpl.labels, tpl.spec, netpols)
+			}
+			security := func(ct *corev1.Container) model.SecurityContext {
+				s := securityFor(tpl.spec, ct)
+				access.describe(&s, key.Namespace, tpl.spec, ct)
+				return s
+			}
 			for i := range tpl.spec.InitContainers {
 				ct := &tpl.spec.InitContainers[i]
-				w.Containers = append(w.Containers, model.Container{Name: ct.Name, Image: ct.Image, Security: securityFor(tpl.spec, ct)})
+				w.Containers = append(w.Containers, model.Container{Name: ct.Name, Image: ct.Image, Security: security(ct)})
 			}
 			for i := range tpl.spec.Containers {
 				ct := &tpl.spec.Containers[i]
-				w.Containers = append(w.Containers, model.Container{Name: ct.Name, Image: ct.Image, Security: securityFor(tpl.spec, ct)})
+				w.Containers = append(w.Containers, model.Container{Name: ct.Name, Image: ct.Image, Security: security(ct)})
 			}
 		}
 		workloads[key] = w

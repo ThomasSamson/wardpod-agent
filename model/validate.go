@@ -29,7 +29,7 @@ func validVulnerability(v *Vulnerability) bool {
 	if v.ID == "" || v.Score < 0 || v.Score > 10 {
 		return false
 	}
-	for _, val := range []string{v.ID, v.Package, v.InstalledVersion, v.FixedVersion, v.Severity, v.SeveritySource, v.ScoreSource, v.Target, v.PURL, v.PublishedDate} {
+	for _, val := range []string{v.ID, v.Package, v.InstalledVersion, v.FixedVersion, v.Severity, v.SeveritySource, v.ScoreSource, v.CVSSVector, v.Target, v.PURL, v.PublishedDate} {
 		if len(val) > maxShortLen || strings.ContainsRune(val, 0) {
 			return false
 		}
@@ -116,7 +116,7 @@ func (s *Snapshot) Validate() error {
 		if w.Namespace == "" || w.Kind == "" || w.Name == "" {
 			bad("%s : namespace, kind et name sont obligatoires", p)
 		}
-		for f, v := range map[string]string{"namespace": w.Namespace, "kind": w.Kind, "name": w.Name, "ownerKind": w.OwnerKind, "ownerName": w.OwnerName} {
+		for f, v := range map[string]string{"namespace": w.Namespace, "kind": w.Kind, "name": w.Name, "ownerKind": w.OwnerKind, "ownerName": w.OwnerName, "networkIngress": w.NetworkIngress} {
 			check(p+"."+f, v, maxNameLen)
 		}
 		switch w.Exposure {
@@ -132,6 +132,9 @@ func (s *Snapshot) Validate() error {
 			check(fmt.Sprintf("%s.containers[%d].image", p, j), c.Image, maxShortLen)
 			for _, cap := range c.Security.DangerousCaps {
 				check(fmt.Sprintf("%s.containers[%d].dangerousCaps", p, j), cap, maxNameLen)
+			}
+			for _, r := range c.Security.TokenRights {
+				check(fmt.Sprintf("%s.containers[%d].tokenRights", p, j), r, maxNameLen)
 			}
 		}
 		if len(errs) > 20 {
@@ -159,7 +162,7 @@ func (s *Snapshot) Validate() error {
 				bad("%s.score : CVSS hors de [0, 10] (%v)", vp, v.Score)
 			}
 			for f, val := range map[string]string{"id": v.ID, "package": v.Package, "installedVersion": v.InstalledVersion,
-				"fixedVersion": v.FixedVersion, "severity": v.Severity, "severitySource": v.SeveritySource, "scoreSource": v.ScoreSource, "target": v.Target, "purl": v.PURL, "publishedDate": v.PublishedDate} {
+				"fixedVersion": v.FixedVersion, "severity": v.Severity, "severitySource": v.SeveritySource, "scoreSource": v.ScoreSource, "cvssVector": v.CVSSVector, "target": v.Target, "purl": v.PURL, "publishedDate": v.PublishedDate} {
 				check(vp+"."+f, val, maxShortLen)
 			}
 			check(vp+".title", v.Title, maxTextLen)

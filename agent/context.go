@@ -38,10 +38,13 @@ type exposurePolicy struct {
 	lbAnnotations  map[string]string // clé → valeur attendue, en minuscules
 	gateways       map[string]bool   // namespace/nom
 	gatewayClasses map[string]bool
+	ingressClasses map[string]bool
+	entryPoints    map[string]bool // de Traefik
 }
 
 func newExposurePolicy(c config.Collect) exposurePolicy {
-	p := exposurePolicy{lbAnnotations: map[string]string{}, gateways: map[string]bool{}, gatewayClasses: map[string]bool{}}
+	p := exposurePolicy{lbAnnotations: map[string]string{}, gateways: map[string]bool{}, gatewayClasses: map[string]bool{},
+		ingressClasses: map[string]bool{}, entryPoints: map[string]bool{}}
 	for _, a := range c.InternalLoadBalancerAnnotations {
 		if k, v, ok := strings.Cut(a, "="); ok {
 			p.lbAnnotations[strings.TrimSpace(k)] = strings.ToLower(strings.TrimSpace(v))
@@ -52,6 +55,12 @@ func newExposurePolicy(c config.Collect) exposurePolicy {
 	}
 	for _, g := range c.InternalGatewayClasses {
 		p.gatewayClasses[strings.TrimSpace(g)] = true
+	}
+	for _, i := range c.InternalIngressClasses {
+		p.ingressClasses[strings.TrimSpace(i)] = true
+	}
+	for _, e := range c.InternalEntryPoints {
+		p.entryPoints[strings.TrimSpace(e)] = true
 	}
 	return p
 }
@@ -71,6 +80,31 @@ func (p exposurePolicy) internalAnnotations(ann map[string]string) bool {
 // internalGateway dit si une Gateway n'est joignable que du réseau privé.
 func (p exposurePolicy) internalGateway(ns, name, class string, infraAnnotations map[string]string) bool {
 	return p.gateways[ns+"/"+name] || (class != "" && p.gatewayClasses[class]) || p.internalAnnotations(infraAnnotations)
+}
+
+// internalEntryPoints dit si une route Traefik n'écoute que sur des
+// entryPoints internes. Sans entryPoint nommé, Traefik prend ceux par
+// défaut, inconnus ici : la route reste exposée.
+func (p exposurePolicy) internalEntryPoints(names []string) bool {
+	for _, n := range names {
+		if !p.entryPoints[strings.TrimSpace(n)] {
+			return false
+		}
+	}
+	return len(names) > 0
+}
+
+// internalIngress dit si un Ingress n'est joignable que du réseau privé.
+func (p exposurePolicy) internalIngress(i *unstructuredIngress) bool {
+	class := i.Class
+	if class == "" {
+		class = i.Annotations["kubernetes.io/ingress.class"]
+	}
+	if class != "" && p.ingressClasses[class] || p.internalAnnotations(i.Annotations) {
+		return true
+	}
+	eps, ok := i.Annotations["traefik.ingress.kubernetes.io/router.entrypoints"]
+	return ok && p.internalEntryPoints(strings.Split(eps, ","))
 }
 
 // dangerousCaps sont les capabilities qui permettent en pratique de sortir du

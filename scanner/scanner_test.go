@@ -70,7 +70,7 @@ image)
   for a in "$@"; do if [ "$prev" = "--output" ]; then echo '{"Metadata":{"ImageConfig":{"config":{"Env":["PATH=/usr/bin","PHP_VERSION=8.4.14"]}}}}' > "$a"; fi; prev="$a"; done ;;
 convert)
   for a in "$@"; do if [ "$prev" = "--output" ]; then echo '{"bomFormat":"CycloneDX","components":[{"type":"library","purl":"pkg:apk/alpine/musl@1.2"}]}' > "$a"; fi; prev="$a"; done ;;
-sbom) echo '{"Metadata":{"OS":{"Family":"alpine","Name":"3.19.1"}},"Results":[{"Target":"alpine","Vulnerabilities":[{"VulnerabilityID":"CVE-1","PkgName":"busybox","InstalledVersion":"1","FixedVersion":"2","Severity":"low","SeveritySource":"debian","CVSS":{"nvd":{"V3Score":9.8}},"PrimaryURL":"https://x/1"}]}]}' ;;
+sbom) echo '{"Metadata":{"OS":{"Family":"alpine","Name":"3.19.1"}},"Results":[{"Target":"alpine","Vulnerabilities":[{"VulnerabilityID":"CVE-1","PkgName":"busybox","InstalledVersion":"1","FixedVersion":"2","Severity":"low","SeveritySource":"debian","CVSS":{"nvd":{"V3Score":9.8,"V3Vector":"CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"}},"PrimaryURL":"https://x/1"}]}]}' ;;
 esac
 `
 	p := filepath.Join(dir, "trivy")
@@ -121,7 +121,7 @@ func TestScannerLifecycle(t *testing.T) {
 	s.Want([]Image{{Digest: dig, Ref: "alpine@" + dig}})
 	waitFor(t, func() bool { _, _, ok := s.Result(dig); return ok })
 	res, _, _ := s.Result(dig)
-	if len(res.Vulns) != 1 || res.Vulns[0].Severity != "LOW" || res.Vulns[0].SeveritySource != "debian" || res.Vulns[0].Score != 9.8 || res.Vulns[0].ScoreSource != "nvd" || res.OSFamily != "alpine" || res.Vulns[0].Target != "alpine" {
+	if len(res.Vulns) != 1 || res.Vulns[0].Severity != "LOW" || res.Vulns[0].SeveritySource != "debian" || res.Vulns[0].Score != 9.8 || res.Vulns[0].ScoreSource != "nvd" || !strings.HasPrefix(res.Vulns[0].CVSSVector, "CVSS:3.1/AV:N/") || res.OSFamily != "alpine" || res.Vulns[0].Target != "alpine" {
 		t.Fatalf("résultat : %+v", res)
 	}
 	// La notification suit la publication du résultat : l'attendre.

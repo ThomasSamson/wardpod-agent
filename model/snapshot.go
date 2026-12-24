@@ -78,19 +78,43 @@ func (e Exposure) Rank() int {
 	return 0
 }
 
+// Effet des NetworkPolicies de Kubernetes sur le trafic entrant d'un
+// workload. Indicatif : le réseau du cluster peut ne pas les appliquer, ou
+// avoir ses propres règles.
+const (
+	NetworkIngressOpen       = "open"       // aucune ne limite l'entrée
+	NetworkIngressRestricted = "restricted" // certaines sources seulement
+	NetworkIngressDenied     = "denied"     // aucune source autorisée
+)
+
+// Droits sensibles du jeton d'API monté dans un conteneur
+// (SecurityContext.TokenRights). Les quatre premiers portent sur tout le
+// cluster, les deux derniers sur un ou plusieurs namespaces.
+const (
+	TokenClusterAdmin     = "clusterAdmin"
+	TokenEscalate         = "escalate" // peut se donner d'autres droits
+	TokenSecretsCluster   = "secretsCluster"
+	TokenPodsCluster      = "podsCluster" // crée des pods ou y exécute des commandes
+	TokenSecretsNamespace = "secretsNamespace"
+	TokenPodsNamespace    = "podsNamespace"
+)
+
 // Workload est la ressource que Trivy a scannée (son contrôleur direct :
 // ReplicaSet, DaemonSet, StatefulSet, Job, CronJob, Pod), complétée du
 // propriétaire lisible (Deployment pour un ReplicaSet).
 type Workload struct {
-	Namespace  string      `json:"namespace"`
-	Kind       string      `json:"kind"`
-	Name       string      `json:"name"`
-	OwnerKind  string      `json:"ownerKind,omitempty"`
-	OwnerName  string      `json:"ownerName,omitempty"`
-	Running    bool        `json:"running"`
-	Exposure   Exposure    `json:"exposure"`
-	ExposedVia []string    `json:"exposedVia,omitempty"`
-	Containers []Container `json:"containers"`
+	Namespace  string   `json:"namespace"`
+	Kind       string   `json:"kind"`
+	Name       string   `json:"name"`
+	OwnerKind  string   `json:"ownerKind,omitempty"`
+	OwnerName  string   `json:"ownerName,omitempty"`
+	Running    bool     `json:"running"`
+	Exposure   Exposure `json:"exposure"`
+	ExposedVia []string `json:"exposedVia,omitempty"`
+	// NetworkIngress : ce que les NetworkPolicies laissent entrer
+	// (NetworkIngress*). Vide : inconnu. Champ ajouté sans rupture.
+	NetworkIngress string      `json:"networkIngress,omitempty"`
+	Containers     []Container `json:"containers"`
 }
 
 type Container struct {
@@ -113,6 +137,11 @@ type SecurityContext struct {
 	DangerousCaps          []string `json:"dangerousCaps,omitempty"`
 	ReadOnlyRootFS         bool     `json:"readOnlyRootFS,omitempty"`
 	AutomountSAToken       bool     `json:"automountSAToken,omitempty"`
+	// TokenChecked : l'agent a pu lire le RBAC. Sans lui, TokenRights vide
+	// veut dire « inconnu », pas « aucun droit sensible ». Champs ajoutés
+	// sans rupture.
+	TokenChecked bool     `json:"tokenChecked,omitempty"`
+	TokenRights  []string `json:"tokenRights,omitempty"`
 }
 
 type VulnerabilityReport struct {
@@ -143,6 +172,7 @@ type Vulnerability struct {
 	SeveritySource   string  `json:"severitySource,omitempty"`
 	Score            float64 `json:"score,omitempty"`
 	ScoreSource      string  `json:"scoreSource,omitempty"`
+	CVSSVector       string  `json:"cvssVector,omitempty"` // vecteur CVSS v3 de ScoreSource, vide si inconnu
 	Title            string  `json:"title,omitempty"`
 	PrimaryLink      string  `json:"primaryLink,omitempty"`
 	Target           string  `json:"target,omitempty"`
