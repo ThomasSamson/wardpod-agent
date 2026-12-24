@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -19,6 +20,7 @@ import (
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
@@ -125,6 +127,15 @@ func TestIntegrationCollector(t *testing.T) {
 	}, metav1.CreateOptions{}))
 	rs.Status.Replicas = 2
 	mustCreate(kube.AppsV1().ReplicaSets(ns).UpdateStatus(ctx, rs, metav1.UpdateOptions{}))
+	// Un pod de ce ReplicaSet, dont la sonde répond sur le port 80.
+	webPod := mustCreate(kube.CoreV1().Pods(ns).Create(ctx, &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Name: "web-abc-1", OwnerReferences: []metav1.OwnerReference{{APIVersion: "apps/v1", Kind: "ReplicaSet", Name: "web-abc", UID: rs.UID, Controller: boolp(true)}}},
+		Spec: corev1.PodSpec{Containers: []corev1.Container{{Name: "web", Image: "nginx:1.27",
+			ReadinessProbe: &corev1.Probe{ProbeHandler: corev1.ProbeHandler{TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(80)}}}}}},
+	}, metav1.CreateOptions{}))
+	webPod.Status.Phase = corev1.PodRunning
+	webPod.Status.ContainerStatuses = []corev1.ContainerStatus{{Name: "web", Image: "nginx:1.27", Ready: true}}
+	mustCreate(kube.CoreV1().Pods(ns).UpdateStatus(ctx, webPod, metav1.UpdateOptions{}))
 	mustCreate(kube.CoreV1().Services(ns).Create(ctx, &corev1.Service{
 		ObjectMeta: metav1.ObjectMeta{Name: "web"},
 		Spec:       corev1.ServiceSpec{Selector: map[string]string{"app": "web"}, Ports: []corev1.ServicePort{{Port: 80}}},
@@ -186,7 +197,8 @@ func TestIntegrationCollector(t *testing.T) {
 	if !web.Running || web.OwnerKind != "Deployment" || web.Exposure != model.ExposureInternet || !slices.Equal(web.ExposedVia, []string{"HTTPRoute/web"}) {
 		t.Errorf("ReplicaSet mal décrit : %+v", web)
 	}
-	if want := (model.EntryPoint{Kind: "HTTPRoute", Namespace: ns, Name: "web", Service: "web", Public: true}); len(web.EntryPoints) != 2 || web.EntryPoints[0] != want {
+	if want := (model.EntryPoint{Kind: "HTTPRoute", Namespace: ns, Name: "web", Service: "web", Public: true}); len(web.EntryPoints) != 2 || !reflect.DeepEqual(web.EntryPoints[0], want) ||
+		!reflect.DeepEqual(web.EntryPoints[1].Ports, []model.EntryPort{{Port: 80, Target: 80, Protocol: "TCP", Listening: true}}) {
 		t.Errorf("points d'entrée : %+v", web.EntryPoints)
 	}
 	if len(web.Containers) != 1 || !slices.Equal(web.Containers[0].Security.DangerousCaps, []string{"NET_ADMIN"}) {

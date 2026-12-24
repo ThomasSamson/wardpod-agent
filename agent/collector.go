@@ -483,6 +483,7 @@ type podTemplate struct {
 	running   bool
 	ownerKind string
 	ownerName string
+	listening map[int32]bool // ports où un de ses pods répond
 }
 
 func controller(refs []metav1.OwnerReference) (string, string) {
@@ -507,37 +508,47 @@ func (c *Collector) templates() map[workloadKey]podTemplate {
 	m := map[workloadKey]podTemplate{}
 	for _, o := range c.listers.rs() {
 		k, n := controller(o.OwnerReferences)
-		m[workloadKey{o.Namespace, "ReplicaSet", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Replicas > 0, k, n}
+		m[workloadKey{o.Namespace, "ReplicaSet", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Replicas > 0, k, n, nil}
 	}
 	for _, o := range c.listers.rc() {
 		if o.Spec.Template == nil {
 			continue
 		}
 		k, n := controller(o.OwnerReferences)
-		m[workloadKey{o.Namespace, "ReplicationController", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Replicas > 0, k, n}
+		m[workloadKey{o.Namespace, "ReplicationController", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Replicas > 0, k, n, nil}
 	}
 	for _, o := range c.listers.ds() {
-		m[workloadKey{o.Namespace, "DaemonSet", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.CurrentNumberScheduled > 0, "", ""}
+		m[workloadKey{o.Namespace, "DaemonSet", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.CurrentNumberScheduled > 0, "", "", nil}
 	}
 	for _, o := range c.listers.sts() {
-		m[workloadKey{o.Namespace, "StatefulSet", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Replicas > 0, "", ""}
+		m[workloadKey{o.Namespace, "StatefulSet", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Replicas > 0, "", "", nil}
 	}
 	for _, o := range c.listers.job() {
 		k, n := controller(o.OwnerReferences)
-		m[workloadKey{o.Namespace, "Job", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Active > 0, k, n}
+		m[workloadKey{o.Namespace, "Job", o.Name}] = podTemplate{o.Spec.Template.Labels, &o.Spec.Template.Spec, o.Status.Active > 0, k, n, nil}
 	}
 	for _, o := range c.listers.cj() {
 		t := o.Spec.JobTemplate.Spec.Template
 		suspended := o.Spec.Suspend != nil && *o.Spec.Suspend
-		m[workloadKey{o.Namespace, "CronJob", o.Name}] = podTemplate{t.Labels, &t.Spec, !suspended, "", ""}
+		m[workloadKey{o.Namespace, "CronJob", o.Name}] = podTemplate{t.Labels, &t.Spec, !suspended, "", "", nil}
 	}
 	for _, o := range c.listers.pod() {
 		k, n := controller(o.OwnerReferences)
-		if builtInControllers[k] {
-			continue // couvert par son contrôleur
+		if builtInControllers[k] { // couvert par son contrôleur
+			key := workloadKey{o.Namespace, k, n}
+			if tpl, ok := m[key]; ok {
+				if tpl.listening == nil {
+					tpl.listening = map[int32]bool{}
+				}
+				listeningPorts(o, tpl.listening)
+				m[key] = tpl
+			}
+			continue
 		}
+		ports := map[int32]bool{}
+		listeningPorts(o, ports)
 		running := o.Status.Phase == corev1.PodRunning || o.Status.Phase == corev1.PodPending
-		m[workloadKey{o.Namespace, "Pod", o.Name}] = podTemplate{o.Labels, &o.Spec, running, k, n}
+		m[workloadKey{o.Namespace, "Pod", o.Name}] = podTemplate{o.Labels, &o.Spec, running, k, n, ports}
 	}
 	return m
 }
@@ -755,7 +766,7 @@ func (c *Collector) Snapshot() (*model.Snapshot, error) {
 		if tpl, ok := tpls[key]; ok {
 			w.Running = tpl.running
 			w.OwnerKind, w.OwnerName = tpl.ownerKind, tpl.ownerName
-			w.Exposure, w.ExposedVia, w.EntryPoints = resolveExposure(key.Namespace, tpl.labels, tpl.spec, services, eps, policy)
+			w.Exposure, w.ExposedVia, w.EntryPoints = resolveExposure(key.Namespace, tpl.labels, tpl.spec, services, eps, policy, tpl.listening)
 			if c.listers.netpol != nil {
 				w.NetworkIngress = networkIngress(key.Namespace, tpl.labels, tpl.spec, netpols)
 			}

@@ -93,6 +93,23 @@ type EntryPoint struct {
 	Detail  string `json:"detail,omitempty"`
 	Service string `json:"service,omitempty"` // Service publié par la route, du namespace du workload
 	Public  bool   `json:"public,omitempty"`  // joignable hors du cluster
+	// Ports : ce que le Service ou le port de l'hôte ouvre vers le pod,
+	// MaxEntryPorts au plus ; vide pour une route. Champ ajouté sans rupture.
+	Ports []EntryPort `json:"ports,omitempty"`
+}
+
+// MaxEntryPorts borne les ports transmis par point d'entrée.
+const MaxEntryPorts = 10
+
+// EntryPort mène d'un port ouvert à un port du pod.
+type EntryPort struct {
+	Port     int32  `json:"port"`               // du Service, ou de l'hôte
+	NodePort int32  `json:"nodePort,omitempty"` // ouvert sur chaque nœud
+	Target   int32  `json:"target"`             // du pod
+	Protocol string `json:"protocol"`           // TCP, UDP ou SCTP
+	// Listening : un programme y répond, prouvé par la sonde readiness de
+	// Kubernetes. Faux : pas de preuve, le port peut quand même écouter.
+	Listening bool `json:"listening,omitempty"`
 }
 
 // Effet des NetworkPolicies de Kubernetes sur le trafic entrant d'un

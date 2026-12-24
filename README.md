@@ -8,7 +8,7 @@ Ce dépôt contient tout ce qui tourne dans votre cluster : le code de l'agent, 
 
 Un état complet du cluster, à intervalle régulier (`collect.interval`, 10 min par défaut) et après chaque rafale de changements. Le format est le contrat [`model.Snapshot`](model/snapshot.go) :
 
-- **Workloads** : namespace, type, nom et propriétaire ; s'il tourne ; son exposition (internet, cluster, aucune) et les objets qui y mènent, publics ou internes (type, namespace et nom des Services, Ingress, routes Gateway API et Traefik ; classe, Gateways et entryPoints), sans les noms de domaine ; si les NetworkPolicies limitent l'entrée (ouverte, limitée, fermée) ;
+- **Workloads** : namespace, type, nom et propriétaire ; s'il tourne ; son exposition (internet, cluster, aucune) et les objets qui y mènent, publics ou internes (type, namespace et nom des Services, Ingress, routes Gateway API et Traefik ; classe, Gateways et entryPoints), sans les noms de domaine ; les ports qu'ils ouvrent vers le pod, et si la sonde readiness de Kubernetes prouve qu'un programme y répond (l'agent ne se connecte jamais aux pods) ; si les NetworkPolicies limitent l'entrée (ouverte, limitée, fermée) ;
 - **Conteneurs** : nom, image, et le résumé de leur `securityContext` (privilégié, espaces de noms de l'hôte, `hostPath`, root possible, élévation de privilèges, capacités dangereuses, système de fichiers en lecture seule, montage du jeton de compte de service et ses droits sensibles) ;
 - **Vulnérabilités** des images, par digest : identifiant (CVE…), paquet, version installée et corrigée, sévérité, score et vecteur CVSS, lien, date de publication ;
 - **Inventaire** (`collect.inventory`) : le SBOM CycloneDX de chaque image en service (paquets, versions, licences, purl) ;

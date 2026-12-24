@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"reflect"
 	"slices"
 	"testing"
 
@@ -103,7 +104,7 @@ func TestResolveExposure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, via, _ := resolveExposure("ns", podLabels, &tt.spec, tt.services, tt.eps, policy)
+			got, via, _ := resolveExposure("ns", podLabels, &tt.spec, tt.services, tt.eps, policy, nil)
 			if got != tt.want || !slices.Equal(via, tt.via) {
 				t.Fatalf("exposition %s via %v, attendu %s via %v", got, via, tt.want, tt.via)
 			}
@@ -122,15 +123,15 @@ func TestEntryPoints(t *testing.T) {
 	eps.add("ns", "web", model.EntryPoint{Kind: "HTTPRoute", Namespace: "infra", Name: "interne", Detail: "infra/privee"})
 	spec := &corev1.PodSpec{Containers: []corev1.Container{{Ports: []corev1.ContainerPort{{HostPort: 8443}}}}}
 	_, _, got := resolveExposure("ns", map[string]string{"app": "web"}, spec,
-		[]*corev1.Service{svc("web", corev1.ServiceTypeClusterIP), svc("admin", corev1.ServiceTypeNodePort)}, eps, newExposurePolicy(config.Default().Collect))
+		[]*corev1.Service{svc("web", corev1.ServiceTypeClusterIP), svc("admin", corev1.ServiceTypeNodePort)}, eps, newExposurePolicy(config.Default().Collect), nil)
 	want := []model.EntryPoint{
 		{Kind: "Ingress", Namespace: "ns", Name: "boutique", Detail: "nginx", Service: "web", Public: true},
 		{Kind: "Service", Namespace: "ns", Name: "admin", Detail: "NodePort", Public: true},
-		{Kind: "hostPort", Detail: "8443", Public: true},
+		{Kind: "hostPort", Detail: "8443", Public: true, Ports: []model.EntryPort{{Port: 8443, Protocol: "TCP"}}},
 		{Kind: "HTTPRoute", Namespace: "infra", Name: "interne", Detail: "infra/privee", Service: "web"},
 		{Kind: "Service", Namespace: "ns", Name: "web", Detail: "ClusterIP"},
 	}
-	if !slices.Equal(got, want) {
+	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("obtenu  %+v\nattendu %+v", got, want)
 	}
 }

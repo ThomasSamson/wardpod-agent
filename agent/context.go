@@ -3,6 +3,7 @@ package agent
 import (
 	"cmp"
 	"fmt"
+	"reflect"
 	"slices"
 	"sort"
 	"strconv"
@@ -12,6 +13,7 @@ import (
 	"github.com/ThomasSamson/wardpod-agent/model"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 // serviceKey identifie un Service ciblé par une route d'entrée.
@@ -121,7 +123,7 @@ func normalizeCap(c corev1.Capability) string {
 // resolveExposure calcule l'exposition d'un pod template à partir des
 // Services qui le sélectionnent et des routes qui publient ces Services. Il
 // renvoie aussi ses accès publics en bref, et tous ses points d'entrée.
-func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpec, services []*corev1.Service, eps entrypoints, policy exposurePolicy) (model.Exposure, []string, []model.EntryPoint) {
+func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpec, services []*corev1.Service, eps entrypoints, policy exposurePolicy, listening map[int32]bool) (model.Exposure, []string, []model.EntryPoint) {
 	exposure := model.ExposureNone
 	var via []string
 	var entries []model.EntryPoint
@@ -142,7 +144,8 @@ func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpe
 		for _, p := range c.Ports {
 			if p.HostPort != 0 {
 				raise(model.ExposureInternet, fmt.Sprintf("hostPort/%d", p.HostPort))
-				entries = append(entries, model.EntryPoint{Kind: "hostPort", Detail: strconv.Itoa(int(p.HostPort)), Public: true})
+				entries = append(entries, model.EntryPoint{Kind: "hostPort", Detail: strconv.Itoa(int(p.HostPort)), Public: true,
+					Ports: []model.EntryPort{entryPort(p.HostPort, 0, p.ContainerPort, p.Protocol, listening)}})
 			}
 		}
 	}
@@ -156,7 +159,7 @@ func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpe
 			continue
 		}
 		raise(model.ExposureCluster, "")
-		entry := model.EntryPoint{Kind: "Service", Namespace: svc.Namespace, Name: svc.Name, Detail: string(svc.Spec.Type)}
+		entry := model.EntryPoint{Kind: "Service", Namespace: svc.Namespace, Name: svc.Name, Detail: string(svc.Spec.Type), Ports: servicePorts(svc, spec, listening)}
 		switch svc.Spec.Type {
 		case corev1.ServiceTypeLoadBalancer:
 			// Un load balancer interne ouvre aussi des ports de nœud ; on les
@@ -197,8 +200,76 @@ func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpe
 		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name),
 			cmp.Compare(a.Service, b.Service), cmp.Compare(a.Detail, b.Detail))
 	})
-	entries = slices.Compact(entries)
+	entries = slices.CompactFunc(entries, func(a, b model.EntryPoint) bool { return reflect.DeepEqual(a, b) })
 	return exposure, dedup(via), entries[:min(len(entries), model.MaxEntryPoints)]
+}
+
+func entryPort(port, nodePort, target int32, proto corev1.Protocol, listening map[int32]bool) model.EntryPort {
+	proto = cmp.Or(proto, corev1.ProtocolTCP)
+	return model.EntryPort{Port: port, NodePort: nodePort, Target: target, Protocol: string(proto),
+		Listening: proto == corev1.ProtocolTCP && listening[target]}
+}
+
+// servicePorts donne les ports du pod que vise un Service. Un port nommé que
+// le pod ne déclare pas ne mène nulle part : il est omis.
+func servicePorts(svc *corev1.Service, spec *corev1.PodSpec, listening map[int32]bool) []model.EntryPort {
+	var out []model.EntryPort
+	for _, p := range svc.Spec.Ports {
+		target := p.TargetPort.IntVal
+		if p.TargetPort.Type == intstr.String {
+			target = namedPort(p.TargetPort.StrVal, cmp.Or(p.Protocol, corev1.ProtocolTCP), spec.Containers, spec.InitContainers)
+		} else if target == 0 {
+			target = p.Port
+		}
+		if target != 0 && len(out) < model.MaxEntryPorts {
+			out = append(out, entryPort(p.Port, p.NodePort, target, p.Protocol, listening))
+		}
+	}
+	return out
+}
+
+func namedPort(name string, proto corev1.Protocol, lists ...[]corev1.Container) int32 {
+	for _, l := range lists {
+		for _, c := range l {
+			for _, p := range c.Ports {
+				if p.Name == name && cmp.Or(p.Protocol, corev1.ProtocolTCP) == proto {
+					return p.ContainerPort
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// listeningPorts ajoute à ports ceux où un programme du pod répond : la sonde
+// readiness du conteneur les vise et le kubelet le dit prêt. Une sonde vers
+// une autre adresse, ou par commande, ne prouve rien.
+func listeningPorts(p *corev1.Pod, ports map[int32]bool) {
+	ready := map[string]bool{}
+	for _, s := range p.Status.ContainerStatuses {
+		ready[s.Name] = s.Ready
+	}
+	for _, c := range p.Spec.Containers {
+		if c.ReadinessProbe == nil || !ready[c.Name] {
+			continue
+		}
+		var port intstr.IntOrString
+		switch h := c.ReadinessProbe.ProbeHandler; {
+		case h.HTTPGet != nil && h.HTTPGet.Host == "":
+			port = h.HTTPGet.Port
+		case h.TCPSocket != nil && h.TCPSocket.Host == "":
+			port = h.TCPSocket.Port
+		case h.GRPC != nil:
+			port = intstr.FromInt32(h.GRPC.Port)
+		}
+		n := port.IntVal
+		if port.Type == intstr.String {
+			n = namedPort(port.StrVal, corev1.ProtocolTCP, []corev1.Container{c})
+		}
+		if n != 0 {
+			ports[n] = true
+		}
+	}
 }
 
 // securityFor agrège le securityContext du pod et du conteneur : le
