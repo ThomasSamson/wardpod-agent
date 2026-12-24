@@ -58,7 +58,7 @@ func TestBitnamiComponents(t *testing.T) {
 	if err := os.WriteFile(path, []byte(runtimeSBOM), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	orig, err := bitnamiComponents(path)
+	orig, _, err := bitnamiComponents(path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -307,15 +307,15 @@ func TestScannerServerMatch(t *testing.T) {
 	}
 }
 
-// Le cache des SBOM est compressé ; un SBOM non compressé d'une version
-// précédente est repris et compressé, sans nouvelle analyse de l'image.
+// Le cache des SBOM est compressé ; celui d'une version précédente, sans la
+// marque des paquets sans code, est refait.
 func TestSBOMCacheCompressed(t *testing.T) {
 	trivyPath, _ := fakeTrivy(t, nil)
 	cfg := testCfg(t, trivyPath)
 	cfg.ServerMatch = true
 	const old = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	os.MkdirAll(filepath.Join(cfg.CacheDir, "sbom"), 0o700)
-	legacy := filepath.Join(cfg.CacheDir, "sbom", "sha256_1111111111111111111111111111111111111111111111111111111111111111.cdx.json")
+	legacy := filepath.Join(cfg.CacheDir, "sbom", "sha256_1111111111111111111111111111111111111111111111111111111111111111.cdx.json.gz")
 	os.WriteFile(legacy, []byte(`{"bomFormat":"CycloneDX","ancien":true}`), 0o600)
 	s, err := New(cfg, nil)
 	if err != nil {
@@ -335,15 +335,12 @@ func TestSBOMCacheCompressed(t *testing.T) {
 			t.Fatalf("%s : document complet %v", d, err)
 		}
 	}
-	if data, err := s.SBOM(old); err != nil || !strings.Contains(string(data), "ancien") {
-		t.Fatalf("SBOM repris : %q %v", data, err)
-	}
-	if _, err := os.Stat(legacy); err == nil {
-		t.Fatal("SBOM non compressé laissé en cache")
+	if data, err := s.SBOM(old); err != nil || strings.Contains(string(data), "ancien") {
+		t.Fatalf("SBOM pas refait : %q %v", data, err)
 	}
 	calls, _ := os.ReadFile(filepath.Join(filepath.Dir(trivyPath), "calls"))
-	if strings.Count(string(calls), "image ") != 1 {
-		t.Fatalf("une seule image à analyser, appels :\n%s", calls)
+	if strings.Count(string(calls), "image ") != 2 {
+		t.Fatalf("deux images à analyser, appels :\n%s", calls)
 	}
 }
 
@@ -378,5 +375,42 @@ func TestSBOMRuntimes(t *testing.T) {
 		if strings.HasSuffix(e.Name(), ".json") {
 			t.Errorf("fichier intermédiaire laissé en cache : %s", e.Name())
 		}
+	}
+}
+
+// Un paquet qui n'installe que des en-têtes ou de la documentation est
+// marqué dans le SBOM, et ses vulnérabilités aussi.
+func TestNoCode(t *testing.T) {
+	for _, tt := range []struct {
+		files []string
+		want  bool
+	}{
+		{nil, false}, // liste inconnue
+		{[]string{"/usr/include/linux/tcp.h", "/usr/share/doc/linux-libc-dev/copyright"}, true},
+		{[]string{"usr/include/openssl/ssl.h"}, true}, // apk : sans « / » initial
+		{[]string{"/usr/lib/linux/uapi/x86/asm/kvm.h"}, true},
+		{[]string{"/usr/share/doc/openssh-client/copyright", "/usr/bin/ssh"}, false},
+		{[]string{"/usr/share/ca-certificates/mozilla/x.crt"}, false},
+		{[]string{"/usr/lib/python3/dist-packages/x.py"}, false},
+	} {
+		if got := noCode(tt.files); got != tt.want {
+			t.Errorf("noCode(%v) = %v", tt.files, got)
+		}
+	}
+	dir := t.TempDir()
+	report, sbom := filepath.Join(dir, "r.json"), filepath.Join(dir, "s.cdx.json")
+	const dev, ssh = "pkg:deb/debian/linux-libc-dev@6.1", "pkg:deb/debian/openssh-client@9.2"
+	os.WriteFile(report, []byte(`{"Results":[{"Packages":[{"Identifier":{"PURL":"`+dev+`"},"InstalledFiles":["/usr/include/a.h"]},{"Identifier":{"PURL":"`+ssh+`"},"InstalledFiles":["/usr/bin/ssh"]}]}]}`), 0o600)
+	os.WriteFile(sbom, []byte(`{"components":[{"purl":"`+dev+`","name":"linux-libc-dev"},{"purl":"`+ssh+`","name":"openssh-client"}]}`), 0o600)
+	if err := addRuntimes(report, sbom, "debian", nil); err != nil {
+		t.Fatal(err)
+	}
+	p := filepath.Join(dir, "trivy")
+	os.WriteFile(p, []byte(`#!/bin/sh
+echo '{"Results":[{"Target":"debian","Vulnerabilities":[{"VulnerabilityID":"CVE-1","PkgIdentifier":{"PURL":"`+dev+`"}},{"VulnerabilityID":"CVE-2","PkgIdentifier":{"PURL":"`+ssh+`"}}]}]}'
+`), 0o755)
+	_, _, vulns, err := (&trivy{path: p, cacheDir: dir}).match(context.Background(), sbom)
+	if err != nil || len(vulns) != 2 || !vulns[0].NoCode || vulns[1].NoCode {
+		t.Fatalf("%+v %v", vulns, err)
 	}
 }

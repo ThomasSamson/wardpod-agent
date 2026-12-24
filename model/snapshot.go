@@ -193,9 +193,13 @@ type Vulnerability struct {
 	Score            float64 `json:"score,omitempty"`
 	ScoreSource      string  `json:"scoreSource,omitempty"`
 	CVSSVector       string  `json:"cvssVector,omitempty"` // vecteur CVSS v3 de ScoreSource, vide si inconnu
-	Title            string  `json:"title,omitempty"`
-	PrimaryLink      string  `json:"primaryLink,omitempty"`
-	Target           string  `json:"target,omitempty"`
-	PURL             string  `json:"purl,omitempty"`
-	PublishedDate    string  `json:"publishedDate,omitempty"`
+	// NoCode : le paquet n'installe ni programme ni bibliothèque (en-têtes,
+	// documentation, traductions) ; absent si c'est inconnu. Champ ajouté
+	// sans rupture.
+	NoCode        bool   `json:"noCode,omitempty"`
+	Title         string `json:"title,omitempty"`
+	PrimaryLink   string `json:"primaryLink,omitempty"`
+	Target        string `json:"target,omitempty"`
+	PURL          string `json:"purl,omitempty"`
+	PublishedDate string `json:"publishedDate,omitempty"`
 }

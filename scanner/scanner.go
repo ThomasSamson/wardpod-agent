@@ -192,24 +192,16 @@ func (s *Scanner) excluded(ref string) bool {
 }
 
 // sbomPath range les SBOM par digest, sans caractère risqué, compressés
-// (gzip) : 10 à 20 fois moins de place.
+// (gzip) : 10 à 20 fois moins de place. « v2 » : SBOM où les paquets sans
+// code sont marqués (noCode) ; ceux d'avant sont refaits, puis purgés.
 func (s *Scanner) sbomPath(digest string) string {
-	return filepath.Join(s.cfg.CacheDir, "sbom", strings.NewReplacer(":", "_", "/", "_").Replace(digest)+".cdx.json.gz")
+	return filepath.Join(s.cfg.CacheDir, "sbom", strings.NewReplacer(":", "_", "/", "_").Replace(digest)+".v2.cdx.json.gz")
 }
 
-// cachedSBOM renvoie le SBOM en cache d'une image, ou "". Un SBOM d'une
-// version précédente, non compressé, est compressé au passage.
+// cachedSBOM renvoie le SBOM en cache d'une image, ou "".
 func (s *Scanner) cachedSBOM(digest string) string {
 	path := s.sbomPath(digest)
-	if _, err := os.Stat(path); err == nil {
-		return path
-	}
-	legacy := strings.TrimSuffix(path, ".gz")
-	if _, err := os.Stat(legacy); err != nil {
-		return ""
-	}
-	if err := compressFile(legacy, path); err != nil {
-		slog.Warn("compression d'un SBOM en cache", "sbom", legacy, "err", err)
+	if _, err := os.Stat(path); err != nil {
 		return ""
 	}
 	return path

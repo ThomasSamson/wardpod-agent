@@ -108,27 +108,30 @@ type origComponent struct{ purl, name, version string }
 // bitnamiComponents réécrit en place, dans le SBOM CycloneDX path, les
 // runtimes et applications ajoutés par Wardpod en pkg:bitnami, et renvoie
 // pour chaque purl réécrit le composant d'origine.
-func bitnamiComponents(path string) (map[string]origComponent, error) {
+func bitnamiComponents(path string) (orig map[string]origComponent, withoutCode map[string]bool, err error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	var bom map[string]any
 	if err := json.Unmarshal(raw, &bom); err != nil {
-		return nil, fmt.Errorf("SBOM illisible : %w", err)
+		return nil, nil, fmt.Errorf("SBOM illisible : %w", err)
 	}
 	cs, _ := bom["components"].([]any)
-	orig := map[string]origComponent{}
+	orig, withoutCode = map[string]origComponent{}, map[string]bool{}
 	for _, c := range cs {
 		m, _ := c.(map[string]any)
 		purl, _ := m["purl"].(string)
 		name, _ := m["name"].(string)
 		version, _ := m["version"].(string)
+		if property(m, noCodeProperty) == "true" {
+			withoutCode[purl] = true
+		}
 		if !strings.HasPrefix(purl, "pkg:generic/") {
 			continue
 		}
 		var bname string
-		switch pkgType(m) {
+		switch property(m, "aquasecurity:trivy:PkgType") {
 		case model.PkgTypeRuntime:
 			bname = bitnamiRuntimes[name]
 		case model.PkgTypeApplication:
@@ -143,19 +146,19 @@ func bitnamiComponents(path string) (map[string]origComponent, error) {
 		m["purl"] = b
 	}
 	if len(orig) == 0 {
-		return orig, nil
+		return orig, withoutCode, nil
 	}
 	if raw, err = json.Marshal(bom); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return orig, os.WriteFile(path, raw, 0o600)
+	return orig, withoutCode, os.WriteFile(path, raw, 0o600)
 }
 
-func pkgType(m map[string]any) string {
+func property(m map[string]any, name string) string {
 	props, _ := m["properties"].([]any)
 	for _, p := range props {
 		pm, _ := p.(map[string]any)
-		if pm["name"] == "aquasecurity:trivy:PkgType" {
+		if pm["name"] == name {
 			v, _ := pm["value"].(string)
 			return v
 		}

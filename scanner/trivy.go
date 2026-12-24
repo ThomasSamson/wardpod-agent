@@ -235,7 +235,8 @@ func (t *trivy) sbom(ctx context.Context, ref, out, maxSize string, runtimeEnv m
 
 // addRuntimes ajoute au SBOM out les runtimes que déclare la configuration
 // de l'image (rapport JSON de trivy) dans les variables runtimeEnv, et
-// l'application du catalogue (vendorApps) que l'image contient.
+// l'application du catalogue (vendorApps) que l'image contient. Il y marque
+// aussi les paquets sans code (noCode).
 func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 	raw, err := os.ReadFile(report)
 	if err != nil {
@@ -250,9 +251,25 @@ func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 				} `json:"config"`
 			} `json:"ImageConfig"`
 		} `json:"Metadata"`
+		Results []struct {
+			Packages []struct {
+				Identifier struct {
+					PURL string `json:"PURL"`
+				} `json:"Identifier"`
+				InstalledFiles []string `json:"InstalledFiles"`
+			} `json:"Packages"`
+		} `json:"Results"`
 	}
 	if err := json.Unmarshal(raw, &r); err != nil {
 		return fmt.Errorf("rapport de trivy illisible : %w", err)
+	}
+	withoutCode := map[string]bool{}
+	for _, res := range r.Results {
+		for _, p := range res.Packages {
+			if p.Identifier.PURL != "" && noCode(p.InstalledFiles) {
+				withoutCode[p.Identifier.PURL] = true
+			}
+		}
 	}
 	var runtimes []map[string]any
 	for _, kv := range r.Metadata.ImageConfig.Config.Env {
@@ -275,7 +292,7 @@ func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 			"properties": []map[string]string{{"name": "aquasecurity:trivy:PkgType", "value": model.PkgTypeApplication}, {"name": "wardpod:source", "value": "image"}},
 		})
 	}
-	if len(runtimes) == 0 {
+	if len(runtimes) == 0 && len(withoutCode) == 0 {
 		return nil
 	}
 	sort.Slice(runtimes, func(i, j int) bool { return runtimes[i]["name"].(string) < runtimes[j]["name"].(string) })
@@ -288,6 +305,13 @@ func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 		return fmt.Errorf("SBOM de trivy illisible : %w", err)
 	}
 	cs, _ := bom["components"].([]any)
+	for _, c := range cs {
+		m, _ := c.(map[string]any)
+		if purl, _ := m["purl"].(string); withoutCode[purl] {
+			props, _ := m["properties"].([]any)
+			m["properties"] = append(props, map[string]string{"name": noCodeProperty, "value": "true"})
+		}
+	}
 	for _, rt := range runtimes {
 		cs = append(cs, rt)
 	}
@@ -298,6 +322,28 @@ func addRuntimes(report, out, ref string, runtimeEnv map[string]string) error {
 	}
 	return os.WriteFile(out, doc, 0o600)
 }
+
+// noCodeProperty marque, dans le SBOM, un paquet sans code (noCode).
+const noCodeProperty = "wardpod:noCode"
+
+// noCode dit si un paquet du système n'installe que des en-têtes, de la
+// documentation ou des traductions : ses vulnérabilités n'ont rien à
+// exploiter dans le conteneur (en-têtes du noyau, linux-libc-dev). Sans
+// liste de fichiers, on ne sait pas : non. dpkg omet de sa liste les liens
+// symboliques, dont la cible est à un autre paquet, analysé à part, et les
+// fichiers de configuration.
+func noCode(files []string) bool {
+	for _, f := range files {
+		f = "/" + strings.TrimPrefix(f, "/")
+		if !strings.HasSuffix(f, ".h") && !slices.ContainsFunc(noCodeDirs, func(d string) bool { return strings.HasPrefix(f, d) }) {
+			return false
+		}
+	}
+	return len(files) > 0
+}
+
+var noCodeDirs = []string{"/usr/include/", "/usr/share/doc/", "/usr/share/man/", "/usr/share/info/", "/usr/share/licenses/",
+	"/usr/share/locale/", "/usr/share/lintian/", "/usr/share/bug/"}
 
 // trivyReport reprend les champs utiles du rapport JSON de trivy.
 type trivyReport struct {
@@ -343,7 +389,7 @@ type trivyReport struct {
 // les compare, puis les vulnérabilités trouvées reprennent le composant
 // d'origine, celui de l'inventaire.
 func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName string, vulns []model.Vulnerability, err error) {
-	orig, err := bitnamiComponents(sbomPath)
+	orig, withoutCode, err := bitnamiComponents(sbomPath)
 	if err != nil {
 		return "", "", nil, err
 	}
@@ -371,7 +417,7 @@ func (t *trivy) match(ctx context.Context, sbomPath string) (osFamily, osName st
 			score, scoreSource := cvssScore(v.SeveritySource, v.CVSS)
 			vulns = append(vulns, model.Vulnerability{
 				ID: v.VulnerabilityID, Package: v.PkgName, InstalledVersion: v.InstalledVersion, FixedVersion: v.FixedVersion,
-				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, CVSSVector: v.CVSS[scoreSource].V3Vector, Title: v.Title,
+				Severity: strings.ToUpper(v.Severity), SeveritySource: v.SeveritySource, Score: score, ScoreSource: scoreSource, CVSSVector: v.CVSS[scoreSource].V3Vector, NoCode: withoutCode[v.PkgIdentifier.PURL], Title: v.Title,
 				PrimaryLink: v.PrimaryURL, Target: target, PURL: v.PkgIdentifier.PURL, PublishedDate: v.PublishedDate,
 			})
 		}
