@@ -186,6 +186,9 @@ func TestIntegrationCollector(t *testing.T) {
 	if !web.Running || web.OwnerKind != "Deployment" || web.Exposure != model.ExposureInternet || !slices.Equal(web.ExposedVia, []string{"HTTPRoute/web"}) {
 		t.Errorf("ReplicaSet mal décrit : %+v", web)
 	}
+	if want := (model.EntryPoint{Kind: "HTTPRoute", Namespace: ns, Name: "web", Service: "web", Public: true}); len(web.EntryPoints) != 2 || web.EntryPoints[0] != want {
+		t.Errorf("points d'entrée : %+v", web.EntryPoints)
+	}
 	if len(web.Containers) != 1 || !slices.Equal(web.Containers[0].Security.DangerousCaps, []string{"NET_ADMIN"}) {
 		t.Errorf("securityContext mal lu : %+v", web.Containers)
 	}

@@ -88,11 +88,11 @@ func TestResolveExposure(t *testing.T) {
 		{"LoadBalancer", corev1.PodSpec{}, []*corev1.Service{svc("web", corev1.ServiceTypeLoadBalancer)}, nil, model.ExposureInternet, []string{"Service/web (LoadBalancer)"}},
 		{"externalIPs", corev1.PodSpec{}, []*corev1.Service{svc("web", corev1.ServiceTypeClusterIP, "203.0.113.10")}, nil, model.ExposureInternet, []string{"Service/web (externalIPs)"}},
 		{"Ingress et route dédoublonnés", corev1.PodSpec{}, []*corev1.Service{svc("web", corev1.ServiceTypeClusterIP)},
-			entrypoints{{"ns", "web"}: {{"Ingress/web", false}, {"HTTPRoute/web", false}, {"Ingress/web", false}}}, model.ExposureInternet, []string{"HTTPRoute/web", "Ingress/web"}},
+			entrypoints{{"ns", "web"}: {{Kind: "Ingress", Name: "web", Public: true}, {Kind: "HTTPRoute", Name: "web", Public: true}, {Kind: "Ingress", Name: "web", Public: true}}}, model.ExposureInternet, []string{"HTTPRoute/web", "Ingress/web"}},
 		{"route interne seule", corev1.PodSpec{}, []*corev1.Service{svc("web", corev1.ServiceTypeClusterIP)},
-			entrypoints{{"ns", "web"}: {{"HTTPRoute/interne", true}}}, model.ExposureCluster, nil},
+			entrypoints{{"ns", "web"}: {{Kind: "HTTPRoute", Name: "interne"}}}, model.ExposureCluster, nil},
 		{"route interne et route publique", corev1.PodSpec{}, []*corev1.Service{svc("web", corev1.ServiceTypeClusterIP)},
-			entrypoints{{"ns", "web"}: {{"HTTPRoute/interne", true}, {"HTTPRoute/public", false}}}, model.ExposureInternet, []string{"HTTPRoute/public"}},
+			entrypoints{{"ns", "web"}: {{Kind: "HTTPRoute", Name: "interne"}, {Kind: "HTTPRoute", Name: "public", Public: true}}}, model.ExposureInternet, []string{"HTTPRoute/public"}},
 		{"LoadBalancer interne", corev1.PodSpec{}, []*corev1.Service{annotated(svc("web", corev1.ServiceTypeLoadBalancer),
 			"service.beta.kubernetes.io/scw-loadbalancer-private", "True")}, nil, model.ExposureCluster, nil},
 		{"LoadBalancer explicitement public", corev1.PodSpec{}, []*corev1.Service{annotated(svc("web", corev1.ServiceTypeLoadBalancer),
@@ -103,10 +103,34 @@ func TestResolveExposure(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, via := resolveExposure("ns", podLabels, &tt.spec, tt.services, tt.eps, policy)
+			got, via, _ := resolveExposure("ns", podLabels, &tt.spec, tt.services, tt.eps, policy)
 			if got != tt.want || !slices.Equal(via, tt.via) {
 				t.Fatalf("exposition %s via %v, attendu %s via %v", got, via, tt.want, tt.via)
 			}
 		})
+	}
+}
+
+func TestEntryPoints(t *testing.T) {
+	svc := func(name string, typ corev1.ServiceType) *corev1.Service {
+		return &corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: "ns", Name: name}, Spec: corev1.ServiceSpec{Type: typ, Selector: map[string]string{"app": "web"}}}
+	}
+	eps := entrypoints{}
+	pub := model.EntryPoint{Kind: "Ingress", Namespace: "ns", Name: "boutique", Detail: "nginx", Public: true}
+	eps.add("ns", "web", pub)
+	eps.add("ns", "web", pub) // deux chemins du même Ingress
+	eps.add("ns", "web", model.EntryPoint{Kind: "HTTPRoute", Namespace: "infra", Name: "interne", Detail: "infra/privee"})
+	spec := &corev1.PodSpec{Containers: []corev1.Container{{Ports: []corev1.ContainerPort{{HostPort: 8443}}}}}
+	_, _, got := resolveExposure("ns", map[string]string{"app": "web"}, spec,
+		[]*corev1.Service{svc("web", corev1.ServiceTypeClusterIP), svc("admin", corev1.ServiceTypeNodePort)}, eps, newExposurePolicy(config.Default().Collect))
+	want := []model.EntryPoint{
+		{Kind: "Ingress", Namespace: "ns", Name: "boutique", Detail: "nginx", Service: "web", Public: true},
+		{Kind: "Service", Namespace: "ns", Name: "admin", Detail: "NodePort", Public: true},
+		{Kind: "hostPort", Detail: "8443", Public: true},
+		{Kind: "HTTPRoute", Namespace: "infra", Name: "interne", Detail: "infra/privee", Service: "web"},
+		{Kind: "Service", Namespace: "ns", Name: "web", Detail: "ClusterIP"},
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("obtenu  %+v\nattendu %+v", got, want)
 	}
 }

@@ -5,11 +5,13 @@
 package agent
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync/atomic"
@@ -545,7 +547,8 @@ func (c *Collector) entrypoints(policy exposurePolicy) entrypoints {
 	if ings, err := c.ingresses(); err == nil {
 		for _, i := range ings {
 			for _, s := range i.Services {
-				eps.add(i.Namespace, s, "Ingress/"+i.Name, policy.internalIngress(i))
+				eps.add(i.Namespace, s, model.EntryPoint{Kind: "Ingress", Namespace: i.Namespace, Name: i.Name,
+					Detail: cmp.Or(i.Class, i.Annotations["kubernetes.io/ingress.class"]), Public: !policy.internalIngress(i)})
 			}
 		}
 	}
@@ -654,6 +657,24 @@ func asMap(v any) map[string]any {
 	return m
 }
 
+// routeListeners nomme ce qui écoute pour une route : ses Gateways, ou ses
+// entryPoints Traefik.
+func routeListeners(route *unstructured.Unstructured) string {
+	names, _, _ := unstructured.NestedStringSlice(route.Object, "spec", "entryPoints")
+	parents, _, _ := unstructured.NestedSlice(route.Object, "spec", "parentRefs")
+	for _, p := range parents {
+		ref := asMap(p)
+		name, _ := ref["name"].(string)
+		if ns, _ := ref["namespace"].(string); ns != "" {
+			name = ns + "/" + name
+		}
+		if !slices.Contains(names, name) { // une même Gateway par écouteur
+			names = append(names, name)
+		}
+	}
+	return strings.Join(names, ", ")
+}
+
 func addBackend(eps entrypoints, route *unstructured.Unstructured, ref map[string]any, internal bool) {
 	if kind, _ := ref["kind"].(string); kind != "" && kind != "Service" {
 		return
@@ -666,7 +687,8 @@ func addBackend(eps entrypoints, route *unstructured.Unstructured, ref map[strin
 	if ns == "" {
 		ns = route.GetNamespace()
 	}
-	eps.add(ns, name, route.GetKind()+"/"+route.GetName(), internal)
+	eps.add(ns, name, model.EntryPoint{Kind: route.GetKind(), Namespace: route.GetNamespace(), Name: route.GetName(),
+		Detail: routeListeners(route), Public: !internal})
 }
 
 var hostname, _ = os.Hostname()
@@ -733,7 +755,7 @@ func (c *Collector) Snapshot() (*model.Snapshot, error) {
 		if tpl, ok := tpls[key]; ok {
 			w.Running = tpl.running
 			w.OwnerKind, w.OwnerName = tpl.ownerKind, tpl.ownerName
-			w.Exposure, w.ExposedVia = resolveExposure(key.Namespace, tpl.labels, tpl.spec, services, eps, policy)
+			w.Exposure, w.ExposedVia, w.EntryPoints = resolveExposure(key.Namespace, tpl.labels, tpl.spec, services, eps, policy)
 			if c.listers.netpol != nil {
 				w.NetworkIngress = networkIngress(key.Namespace, tpl.labels, tpl.spec, netpols)
 			}

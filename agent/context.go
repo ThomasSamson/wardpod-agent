@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"cmp"
 	"fmt"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/ThomasSamson/wardpod-agent/config"
@@ -15,21 +17,16 @@ import (
 // serviceKey identifie un Service ciblé par une route d'entrée.
 type serviceKey struct{ Namespace, Name string }
 
-// entrypoint est une ressource qui publie un Service. internal la limite au
-// réseau privé : route rattachée à des Gateways internes, ou à un Service
+// entrypoints associe chaque Service publié aux routes qui le publient
+// (Ingress, HTTPRoute, IngressRoute). Une route non publique est limitée au
+// réseau privé : rattachée à des Gateways internes, ou à un Service
 // (maillage, GAMMA).
-type entrypoint struct {
-	via      string
-	internal bool
-}
+type entrypoints map[serviceKey][]model.EntryPoint
 
-// entrypoints associe chaque Service publié à la liste des ressources qui le
-// publient (Ingress, HTTPRoute, IngressRoute).
-type entrypoints map[serviceKey][]entrypoint
-
-func (e entrypoints) add(ns, svc, via string, internal bool) {
+func (e entrypoints) add(ns, svc string, route model.EntryPoint) {
 	k := serviceKey{ns, svc}
-	e[k] = append(e[k], entrypoint{via, internal})
+	route.Service = svc
+	e[k] = append(e[k], route)
 }
 
 // exposurePolicy dit quels points d'entrée restent sur le réseau privé. Dans
@@ -122,10 +119,12 @@ func normalizeCap(c corev1.Capability) string {
 }
 
 // resolveExposure calcule l'exposition d'un pod template à partir des
-// Services qui le sélectionnent et des routes qui publient ces Services.
-func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpec, services []*corev1.Service, eps entrypoints, policy exposurePolicy) (model.Exposure, []string) {
+// Services qui le sélectionnent et des routes qui publient ces Services. Il
+// renvoie aussi ses accès publics en bref, et tous ses points d'entrée.
+func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpec, services []*corev1.Service, eps entrypoints, policy exposurePolicy) (model.Exposure, []string, []model.EntryPoint) {
 	exposure := model.ExposureNone
 	var via []string
+	var entries []model.EntryPoint
 	raise := func(e model.Exposure, v string) {
 		if e.Rank() > exposure.Rank() {
 			exposure = e
@@ -137,11 +136,13 @@ func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpe
 
 	if spec.HostNetwork {
 		raise(model.ExposureInternet, "hostNetwork")
+		entries = append(entries, model.EntryPoint{Kind: "hostNetwork", Public: true})
 	}
 	for _, c := range spec.Containers {
 		for _, p := range c.Ports {
 			if p.HostPort != 0 {
 				raise(model.ExposureInternet, fmt.Sprintf("hostPort/%d", p.HostPort))
+				entries = append(entries, model.EntryPoint{Kind: "hostPort", Detail: strconv.Itoa(int(p.HostPort)), Public: true})
 			}
 		}
 	}
@@ -155,6 +156,7 @@ func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpe
 			continue
 		}
 		raise(model.ExposureCluster, "")
+		entry := model.EntryPoint{Kind: "Service", Namespace: svc.Namespace, Name: svc.Name, Detail: string(svc.Spec.Type)}
 		switch svc.Spec.Type {
 		case corev1.ServiceTypeLoadBalancer:
 			// Un load balancer interne ouvre aussi des ports de nœud ; on les
@@ -162,24 +164,41 @@ func resolveExposure(ns string, podLabels map[string]string, spec *corev1.PodSpe
 			// l'annotation qui le déclare interne.
 			if !policy.internalAnnotations(svc.Annotations) {
 				raise(model.ExposureInternet, fmt.Sprintf("Service/%s (%s)", svc.Name, svc.Spec.Type))
+				entry.Public = true
 			}
 		case corev1.ServiceTypeNodePort:
 			raise(model.ExposureInternet, fmt.Sprintf("Service/%s (%s)", svc.Name, svc.Spec.Type))
+			entry.Public = true
 		}
 		// Les externalIPs sont routées vers le Service par chaque nœud, quel
 		// que soit son type.
 		if len(svc.Spec.ExternalIPs) > 0 {
 			raise(model.ExposureInternet, fmt.Sprintf("Service/%s (externalIPs)", svc.Name))
+			entry.Detail, entry.Public = "externalIPs", true
 		}
+		entries = append(entries, entry)
 		for _, e := range eps[serviceKey{svc.Namespace, svc.Name}] {
-			if !e.internal {
-				raise(model.ExposureInternet, e.via)
+			if e.Public {
+				raise(model.ExposureInternet, e.Kind+"/"+e.Name)
 			}
+			entries = append(entries, e)
 		}
 	}
 
 	sort.Strings(via)
-	return exposure, dedup(via)
+	// Ordre stable : l'empreinte d'un snapshot inchangé ne doit pas varier.
+	slices.SortFunc(entries, func(a, b model.EntryPoint) int {
+		if a.Public != b.Public {
+			if a.Public {
+				return -1
+			}
+			return 1
+		}
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Namespace, b.Namespace), cmp.Compare(a.Name, b.Name),
+			cmp.Compare(a.Service, b.Service), cmp.Compare(a.Detail, b.Detail))
+	})
+	entries = slices.Compact(entries)
+	return exposure, dedup(via), entries[:min(len(entries), model.MaxEntryPoints)]
 }
 
 // securityFor agrège le securityContext du pod et du conteneur : le

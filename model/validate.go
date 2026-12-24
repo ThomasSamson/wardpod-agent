@@ -127,6 +127,11 @@ func (s *Snapshot) Validate() error {
 		for j, v := range w.ExposedVia {
 			check(fmt.Sprintf("%s.exposedVia[%d]", p, j), v, maxShortLen)
 		}
+		for j, e := range w.EntryPoints {
+			for _, v := range []string{e.Kind, e.Namespace, e.Name, e.Detail, e.Service} {
+				check(fmt.Sprintf("%s.entryPoints[%d]", p, j), v, maxShortLen)
+			}
+		}
 		for j, c := range w.Containers {
 			check(fmt.Sprintf("%s.containers[%d].name", p, j), c.Name, maxNameLen)
 			check(fmt.Sprintf("%s.containers[%d].image", p, j), c.Image, maxShortLen)

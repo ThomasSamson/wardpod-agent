@@ -360,7 +360,7 @@ func TestAddRouteBackends(t *testing.T) {
 		t.Fatalf("entrées inattendues : %v", eps)
 	}
 	for k, v := range want {
-		if got := eps[k]; len(got) != 1 || got[0].via != v || got[0].internal {
+		if got := eps[k]; len(got) != 1 || got[0].Kind+"/"+got[0].Name != v || !got[0].Public || got[0].Service != k.Name {
 			t.Errorf("%v : %v, attendu %s", k, got, v)
 		}
 	}

@@ -78,6 +78,23 @@ func (e Exposure) Rank() int {
 	return 0
 }
 
+// MaxEntryPoints borne les points d'entrée transmis par workload.
+const MaxEntryPoints = 20
+
+// EntryPoint est un accès réseau à un workload : une route (Ingress,
+// HTTPRoute, IngressRoute…) et le Service qu'elle publie, un Service
+// joignable directement, ou un port de l'hôte.
+type EntryPoint struct {
+	Kind      string `json:"kind"` // type Kubernetes, hostNetwork ou hostPort
+	Namespace string `json:"namespace,omitempty"`
+	Name      string `json:"name,omitempty"`
+	// Detail : classe de l'Ingress, Gateways de la route, entryPoints de
+	// Traefik, type du Service ou numéro du hostPort.
+	Detail  string `json:"detail,omitempty"`
+	Service string `json:"service,omitempty"` // Service publié par la route, du namespace du workload
+	Public  bool   `json:"public,omitempty"`  // joignable hors du cluster
+}
+
 // Effet des NetworkPolicies de Kubernetes sur le trafic entrant d'un
 // workload. Indicatif : le réseau du cluster peut ne pas les appliquer, ou
 // avoir ses propres règles.
@@ -111,6 +128,9 @@ type Workload struct {
 	Running    bool     `json:"running"`
 	Exposure   Exposure `json:"exposure"`
 	ExposedVia []string `json:"exposedVia,omitempty"`
+	// EntryPoints nomme ce qui mène au workload, les accès publics d'abord ;
+	// MaxEntryPoints au plus. Champ ajouté sans rupture.
+	EntryPoints []EntryPoint `json:"entryPoints,omitempty"`
 	// NetworkIngress : ce que les NetworkPolicies laissent entrer
 	// (NetworkIngress*). Vide : inconnu. Champ ajouté sans rupture.
 	NetworkIngress string      `json:"networkIngress,omitempty"`
